@@ -1,3 +1,4 @@
+from copy import deepcopy
 from datetime import datetime
 import csv
 import re
@@ -78,6 +79,9 @@ class UploadCommonMixin:
             if oem_key == "Ultima":
                 paste_cfg["Ultimapastefileid"] = paste_cfg.get("pastefileid", "")
                 paste_cfg["UltimapastelineRange"] = paste_cfg.get("pastelineRange", {})
+
+        if "tracker_column_alignment" in selected:
+            yaml_cfg["tracker_column_alignment"] = deepcopy(selected["tracker_column_alignment"])
         return yaml_cfg
 
     @staticmethod

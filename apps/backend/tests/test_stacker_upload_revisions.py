@@ -60,7 +60,8 @@ TEMPLATE_HEADERS = (
     "l-speed-50-current-0.8,l-speed-50-current-0.7,l-speed-50-current-0.6,l-speed-50-current-0.5,"
     "l-speed-50-current-0.4,L_AXIS_CURRENT_SPEED-RESULT,500x CYCLING"
 ).split(",")
-TRACKER_HEADERS = (
+# BD tab "BD  Stacker Test Tracker v1.5" still uses the older z/x current tiers.
+BD_TRACKER_HEADERS = (
     "Qty,Package and ready to Ship,Retest,,Stacker Test Results,Link,Serial Number,Failed Items,"
     "Protocol Test,Operator,Firmware,Test Date,META_DATA - RESULT,CONNECTIVITY - RESULT,trigger-estop,"
     "x-move-disabled,z-move-disabled,l-move-disabled,untrigger-estop,ESTOP-RESULT,DOOR_SWITCH-RESULT,"
@@ -79,6 +80,14 @@ TRACKER_HEADERS = (
     "l-speed-50-current-0.8,l-speed-50-current-0.7,l-speed-50-current-0.6,l-speed-50-current-0.5,"
     "l-speed-50-current-0.4,L_AXIS_CURRENT_SPEED-RESULT,500x CYCLING"
 ).split(",")
+# Opentrons tab "Opentrons Stacker Test Tracker v1.5" row 2 was updated on 2026-12-09 to match
+# the unit template: tracker F:BY == template B:BU positionally (tracker col = template col + 4);
+# the only label difference is template D "Failed or Not test items" vs tracker H "Failed Items".
+OPENTRONS_TRACKER_HEADERS = (
+    ["Qty", "Package and ready to Ship", "Retest", "", "Stacker Test Results"]
+    + ["Link", "Serial Number", "Failed Items"]
+    + TEMPLATE_HEADERS[4:]
+)
 HEADER_ALIASES = {"Failed or Not test items": "Failed Items"}
 
 
@@ -117,16 +126,10 @@ def test_non_stacker_configs_do_not_get_stacker_only_keys(config_name):
             assert option not in value[0], f"{key} unexpectedly has {option}"
 
 
-@pytest.mark.parametrize("config_name", CONFIG_NAMES)
-@pytest.mark.parametrize("key", STACKER_KEYS)
-def test_stacker_static_mapping_matches_header_names(config_name, key):
-    alignment = load_entry(config_name, key)["tracker_column_alignment"]
-    assert alignment["source_start"] == "C" and alignment["source_end"] == "BU"
-    assert alignment["destination_start"] == "G" and alignment["destination_end"] == "BY"
-
+def _expected_mapping_by_header(tracker_headers: list[str]) -> dict:
     tracker_by_header = {
         _norm(h): col(i)
-        for i, h in enumerate(TRACKER_HEADERS, 1)
+        for i, h in enumerate(tracker_headers, 1)
         if num("G") <= i <= num("BY") and _norm(h)
     }
     expected = {}
@@ -135,9 +138,55 @@ def test_stacker_static_mapping_matches_header_names(config_name, key):
             dest = tracker_by_header.get(HEADER_ALIASES.get(_norm(h), _norm(h)))
             if dest:
                 expected[col(i)] = dest
+    return expected
+
+
+def _assert_alignment_range(alignment: dict) -> None:
+    assert alignment["source_start"] == "C" and alignment["source_end"] == "BU"
+    assert alignment["destination_start"] == "G" and alignment["destination_end"] == "BY"
+
+
+def _bd_alignment(config_name: str, key: str) -> dict:
+    return load_entry(config_name, key)["oem"]["BD"]["tracker_column_alignment"]
+
+
+def test_opentrons_tracker_headers_fixture_matches_template_positionally():
+    for template_index in range(num("B"), num("BU") + 1):
+        template_header = _norm(TEMPLATE_HEADERS[template_index - 1])
+        tracker_header = _norm(OPENTRONS_TRACKER_HEADERS[template_index + 4 - 1])
+        assert HEADER_ALIASES.get(template_header, template_header) == tracker_header
+    assert len(OPENTRONS_TRACKER_HEADERS) == num("BY")
+
+
+@pytest.mark.parametrize("config_name", CONFIG_NAMES)
+@pytest.mark.parametrize("key", STACKER_KEYS)
+def test_stacker_opentrons_mapping_is_one_to_one(config_name, key):
+    entry = load_entry(config_name, key)
+    alignment = entry["tracker_column_alignment"]
+    _assert_alignment_range(alignment)
+    assert "tracker_column_alignment" not in entry["oem"]["Opentrons"]
+
     actual = {e["source"]: e["destination"] for e in alignment["columns"]}
-    assert actual == expected
+    assert len(alignment["columns"]) == 71
+    assert actual == {col(i): col(i + 4) for i in range(num("C"), num("BU") + 1)}
+    assert actual == _expected_mapping_by_header(OPENTRONS_TRACKER_HEADERS)
     assert actual["D"] == "H"  # "Failed or Not test items" -> "Failed Items"
+
+    dropped = {col(i) for i in range(num("C"), num("BU") + 1)} - set(actual)
+    blank = {col(i) for i in range(num("G"), num("BY") + 1)} - set(actual.values())
+    assert dropped == set()
+    assert blank == set()
+
+
+@pytest.mark.parametrize("config_name", CONFIG_NAMES)
+@pytest.mark.parametrize("key", STACKER_KEYS)
+def test_stacker_bd_mapping_matches_bd_header_names(config_name, key):
+    alignment = _bd_alignment(config_name, key)
+    _assert_alignment_range(alignment)
+
+    actual = {e["source"]: e["destination"] for e in alignment["columns"]}
+    assert actual == _expected_mapping_by_header(BD_TRACKER_HEADERS)
+    assert actual["D"] == "H"
 
     dropped = {col(i) for i in range(num("C"), num("BU") + 1)} - set(actual)
     assert {TEMPLATE_HEADERS[num(c) - 1] for c in dropped} == {
@@ -146,16 +195,40 @@ def test_stacker_static_mapping_matches_header_names(config_name, key):
         "x-speed-200-current-0.5", "x-speed-250-current-0.5",
     }
     blank = {col(i) for i in range(num("G"), num("BY") + 1)} - set(actual.values())
-    assert {TRACKER_HEADERS[num(c) - 1] for c in blank} == {
+    assert {BD_TRACKER_HEADERS[num(c) - 1] for c in blank} == {
         "z-speed-150-current-1.2", "z-speed-150-current-1.1", "z-speed-150-current-0.9",
         "z-speed-180-current-1.2", "z-speed-180-current-1.1", "z-speed-180-current-0.9",
         "x-speed-200-current-1.2", "x-speed-250-current-1.2",
     }
 
 
+@pytest.mark.parametrize("config_name", CONFIG_NAMES)
+@pytest.mark.parametrize("key", STACKER_KEYS)
+@pytest.mark.parametrize("oem,expect_bd", [("BD", True), ("bd", True), ("Opentrons", False), ("", False), (None, False)])
+def test_apply_oem_config_selects_tracker_alignment(config_name, key, oem, expect_bd):
+    raw = load_entry(config_name, key)
+    cfg = UploadCommonMixin.apply_oem_config(deepcopy(raw), oem)
+    if expect_bd:
+        assert cfg["tracker_column_alignment"] == raw["oem"]["BD"]["tracker_column_alignment"]
+        assert len(cfg["tracker_column_alignment"]["columns"]) == 63
+    else:
+        assert cfg["tracker_column_alignment"] == raw["tracker_column_alignment"]
+        assert len(cfg["tracker_column_alignment"]["columns"]) == 71
+    # override is a copy, not shared with the oem block
+    cfg["tracker_column_alignment"]["columns"].append({"source": "C", "destination": "G"})
+    assert len(raw["oem"]["BD"]["tracker_column_alignment"]["columns"]) == 63
+
+
+def test_apply_oem_config_without_alignment_leaves_other_products_untouched():
+    cfg = {"oem": {"Opentrons": {"result_cell": "!B1:B1"}, "BD": {"result_cell": "!B2:B2"}}}
+    out = UploadCommonMixin.apply_oem_config(deepcopy(cfg), "BD")
+    assert "tracker_column_alignment" not in out
+    assert out["result_cell"] == "!B2:B2"
+
+
 # ------------------------------------------------------------- alignment unit
-def test_alignment_places_each_source_value_under_matching_tracker_header():
-    alignment = load_entry("upload_production.yaml", "stacker_update_assembly_qc")["tracker_column_alignment"]
+def test_bd_alignment_places_each_source_value_under_matching_tracker_header():
+    alignment = _bd_alignment("upload_production.yaml", "stacker_update_assembly_qc")
     source_row = [f"src-{col(i)}" for i in range(num("C"), num("BU") + 1)]
     [aligned] = UploadCommonMixin.align_tracker_rows_by_column_mapping([source_row], alignment)
     assert len(aligned) == num("BY") - num("G") + 1
@@ -165,6 +238,15 @@ def test_alignment_places_each_source_value_under_matching_tracker_header():
         assert aligned[num(tracker_col) - num("G")] == ""
     leaked = {f"src-{c}" for c in ("AE", "AF", "AG", "AK", "AL", "AM", "AT", "AZ")}
     assert not leaked & set(aligned)
+
+
+def test_opentrons_alignment_keeps_every_template_column():
+    alignment = load_entry("upload_production.yaml", "stacker_update_assembly_qc")["tracker_column_alignment"]
+    source_row = [f"src-{col(i)}" for i in range(num("C"), num("BU") + 1)]
+    [aligned] = UploadCommonMixin.align_tracker_rows_by_column_mapping([source_row], alignment)
+    assert aligned == source_row  # positional: template C:BU lands unchanged in tracker G:BY
+    assert aligned[num("AI") - num("G")] == "src-AE"  # z-speed-150-current-0.7
+    assert aligned[num("AX") - num("G")] == "src-AT"  # x-speed-200-current-0.5
 
 
 def test_alignment_leaves_blank_when_unit_sheet_value_missing():

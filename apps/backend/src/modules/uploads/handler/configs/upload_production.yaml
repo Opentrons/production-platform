@@ -1995,9 +1995,9 @@ stacker_update_assembly_qc:
   - Opentrons
   - BD
   # Static header-based alignment: unit template 'Test Summary' C3:BU3 -> tracker G:BY.
-  # source columns are relative to source_start (C); destination relative to destination_start (G).
-  # Template columns without a tracker match (z-150/z-180 0.7/0.6/0.5, x-200/x-250 0.5) are dropped;
-  # tracker columns without a template match (1.2/1.1/0.9 tiers) stay blank. BZ-CC are ignored.
+  # source columns are absolute sheet columns; destination absolute tracker columns.
+  # Opentrons tracker F:BY matches template B:BU positionally (D alias: "Failed or Not test items" -> "Failed Items"). BZ onward ignored.
+  # BD OEM overrides this with the older current-tier mapping under oem.BD.
   tracker_column_alignment:
     source_start: C
     source_end: BU
@@ -2030,22 +2030,30 @@ stacker_update_assembly_qc:
         - {source: Z, destination: AD, header: "Z_TOF_BASIC-RESULT"}
         - {source: AA, destination: AE, header: "TOF_FUNCTIONAL-RESULT"}
         - {source: AB, destination: AF, header: "z-speed-150-current-1.5"}
-        - {source: AC, destination: AI, header: "z-speed-150-current-1.0"}
-        - {source: AD, destination: AK, header: "z-speed-150-current-0.8"}
+        - {source: AC, destination: AG, header: "z-speed-150-current-1.0"}
+        - {source: AD, destination: AH, header: "z-speed-150-current-0.8"}
+        - {source: AE, destination: AI, header: "z-speed-150-current-0.7"}
+        - {source: AF, destination: AJ, header: "z-speed-150-current-0.6"}
+        - {source: AG, destination: AK, header: "z-speed-150-current-0.5"}
         - {source: AH, destination: AL, header: "z-speed-180-current-1.5"}
-        - {source: AI, destination: AO, header: "z-speed-180-current-1.0"}
-        - {source: AJ, destination: AQ, header: "z-speed-180-current-0.8"}
+        - {source: AI, destination: AM, header: "z-speed-180-current-1.0"}
+        - {source: AJ, destination: AN, header: "z-speed-180-current-0.8"}
+        - {source: AK, destination: AO, header: "z-speed-180-current-0.7"}
+        - {source: AL, destination: AP, header: "z-speed-180-current-0.6"}
+        - {source: AM, destination: AQ, header: "z-speed-180-current-0.5"}
         - {source: AN, destination: AR, header: "Z_AXIS_CURRENT_SPEED-RESULT"}
         - {source: AO, destination: AS, header: "x-speed-200-current-1.5"}
-        - {source: AP, destination: AU, header: "x-speed-200-current-1.0"}
-        - {source: AQ, destination: AV, header: "x-speed-200-current-0.8"}
-        - {source: AR, destination: AW, header: "x-speed-200-current-0.7"}
-        - {source: AS, destination: AX, header: "x-speed-200-current-0.6"}
+        - {source: AP, destination: AT, header: "x-speed-200-current-1.0"}
+        - {source: AQ, destination: AU, header: "x-speed-200-current-0.8"}
+        - {source: AR, destination: AV, header: "x-speed-200-current-0.7"}
+        - {source: AS, destination: AW, header: "x-speed-200-current-0.6"}
+        - {source: AT, destination: AX, header: "x-speed-200-current-0.5"}
         - {source: AU, destination: AY, header: "x-speed-250-current-1.5"}
-        - {source: AV, destination: BA, header: "x-speed-250-current-1.0"}
-        - {source: AW, destination: BB, header: "x-speed-250-current-0.8"}
-        - {source: AX, destination: BC, header: "x-speed-250-current-0.7"}
-        - {source: AY, destination: BD, header: "x-speed-250-current-0.6"}
+        - {source: AV, destination: AZ, header: "x-speed-250-current-1.0"}
+        - {source: AW, destination: BA, header: "x-speed-250-current-0.8"}
+        - {source: AX, destination: BB, header: "x-speed-250-current-0.7"}
+        - {source: AY, destination: BC, header: "x-speed-250-current-0.6"}
+        - {source: AZ, destination: BD, header: "x-speed-250-current-0.5"}
         - {source: BA, destination: BE, header: "X_AXIS_CURRENT_SPEED-RESULT"}
         - {source: BB, destination: BF, header: "l-speed-150-current-1.5"}
         - {source: BC, destination: BG, header: "l-speed-150-current-0.8"}
@@ -2090,6 +2098,77 @@ stacker_update_assembly_qc:
       pastelineRange:
         star: F
         end: BY
+      # BD tracker still uses older z/x current tiers; keep header-name mapping
+      # (drops template 0.7/0.6/0.5 z and 0.5 x; blanks tracker 1.2/1.1/0.9 and x 1.2).
+      tracker_column_alignment:
+        source_start: C
+        source_end: BU
+        destination_start: G
+        destination_end: BY
+        columns:
+          - {source: C, destination: G, header: "Serial Number"}
+          - {source: D, destination: H, header: "Failed or Not test items", tracker_header: "Failed Items"}
+          - {source: E, destination: I, header: "Protocol Test"}
+          - {source: F, destination: J, header: "Operator"}
+          - {source: G, destination: K, header: "Firmware"}
+          - {source: H, destination: L, header: "Test Date"}
+          - {source: I, destination: M, header: "META_DATA - RESULT"}
+          - {source: J, destination: N, header: "CONNECTIVITY - RESULT"}
+          - {source: K, destination: O, header: "trigger-estop"}
+          - {source: L, destination: P, header: "x-move-disabled"}
+          - {source: M, destination: Q, header: "z-move-disabled"}
+          - {source: N, destination: R, header: "l-move-disabled"}
+          - {source: O, destination: S, header: "untrigger-estop"}
+          - {source: P, destination: T, header: "ESTOP-RESULT"}
+          - {source: Q, destination: U, header: "DOOR_SWITCH-RESULT"}
+          - {source: R, destination: V, header: "Z_AXIS_BASIC-RESULT"}
+          - {source: S, destination: W, header: "X_AXIS_BASIC-RESULT"}
+          - {source: T, destination: X, header: "L_AXIS_BASIC-RESULT"}
+          - {source: U, destination: Y, header: "STALLGUARD-RESULT"}
+          - {source: V, destination: Z, header: "UI_LEDS-RESULT"}
+          - {source: W, destination: AA, header: "UV_LOCKOUT_SWITCH -RESULT"}
+          - {source: X, destination: AB, header: "INSTALL_DETECTION-RESULT"}
+          - {source: Y, destination: AC, header: "X_TOF_BASIC-RESULT"}
+          - {source: Z, destination: AD, header: "Z_TOF_BASIC-RESULT"}
+          - {source: AA, destination: AE, header: "TOF_FUNCTIONAL-RESULT"}
+          - {source: AB, destination: AF, header: "z-speed-150-current-1.5"}
+          - {source: AC, destination: AI, header: "z-speed-150-current-1.0"}
+          - {source: AD, destination: AK, header: "z-speed-150-current-0.8"}
+          - {source: AH, destination: AL, header: "z-speed-180-current-1.5"}
+          - {source: AI, destination: AO, header: "z-speed-180-current-1.0"}
+          - {source: AJ, destination: AQ, header: "z-speed-180-current-0.8"}
+          - {source: AN, destination: AR, header: "Z_AXIS_CURRENT_SPEED-RESULT"}
+          - {source: AO, destination: AS, header: "x-speed-200-current-1.5"}
+          - {source: AP, destination: AU, header: "x-speed-200-current-1.0"}
+          - {source: AQ, destination: AV, header: "x-speed-200-current-0.8"}
+          - {source: AR, destination: AW, header: "x-speed-200-current-0.7"}
+          - {source: AS, destination: AX, header: "x-speed-200-current-0.6"}
+          - {source: AU, destination: AY, header: "x-speed-250-current-1.5"}
+          - {source: AV, destination: BA, header: "x-speed-250-current-1.0"}
+          - {source: AW, destination: BB, header: "x-speed-250-current-0.8"}
+          - {source: AX, destination: BC, header: "x-speed-250-current-0.7"}
+          - {source: AY, destination: BD, header: "x-speed-250-current-0.6"}
+          - {source: BA, destination: BE, header: "X_AXIS_CURRENT_SPEED-RESULT"}
+          - {source: BB, destination: BF, header: "l-speed-150-current-1.5"}
+          - {source: BC, destination: BG, header: "l-speed-150-current-0.8"}
+          - {source: BD, destination: BH, header: "l-speed-150-current-0.7"}
+          - {source: BE, destination: BI, header: "l-speed-150-current-0.6"}
+          - {source: BF, destination: BJ, header: "l-speed-150-current-0.5"}
+          - {source: BG, destination: BK, header: "l-speed-150-current-0.4"}
+          - {source: BH, destination: BL, header: "l-speed-100-current-1.5"}
+          - {source: BI, destination: BM, header: "l-speed-100-current-0.8"}
+          - {source: BJ, destination: BN, header: "l-speed-100-current-0.7"}
+          - {source: BK, destination: BO, header: "l-speed-100-current-0.6"}
+          - {source: BL, destination: BP, header: "l-speed-100-current-0.5"}
+          - {source: BM, destination: BQ, header: "l-speed-100-current-0.4"}
+          - {source: BN, destination: BR, header: "l-speed-50-current-1.5"}
+          - {source: BO, destination: BS, header: "l-speed-50-current-0.8"}
+          - {source: BP, destination: BT, header: "l-speed-50-current-0.7"}
+          - {source: BQ, destination: BU, header: "l-speed-50-current-0.6"}
+          - {source: BR, destination: BV, header: "l-speed-50-current-0.5"}
+          - {source: BS, destination: BW, header: "l-speed-50-current-0.4"}
+          - {source: BT, destination: BX, header: "L_AXIS_CURRENT_SPEED-RESULT"}
+          - {source: BU, destination: BY, header: "500x CYCLING"}
 
 stacker_update_cycle_qc:
 - ifupdate: true
@@ -2152,9 +2231,9 @@ stacker_update_cycle_qc:
   - Opentrons
   - BD
   # Static header-based alignment: unit template 'Test Summary' C3:BU3 -> tracker G:BY.
-  # source columns are relative to source_start (C); destination relative to destination_start (G).
-  # Template columns without a tracker match (z-150/z-180 0.7/0.6/0.5, x-200/x-250 0.5) are dropped;
-  # tracker columns without a template match (1.2/1.1/0.9 tiers) stay blank. BZ-CC are ignored.
+  # source columns are absolute sheet columns; destination absolute tracker columns.
+  # Opentrons tracker F:BY matches template B:BU positionally (D alias: "Failed or Not test items" -> "Failed Items"). BZ onward ignored.
+  # BD OEM overrides this with the older current-tier mapping under oem.BD.
   tracker_column_alignment:
     source_start: C
     source_end: BU
@@ -2187,22 +2266,30 @@ stacker_update_cycle_qc:
         - {source: Z, destination: AD, header: "Z_TOF_BASIC-RESULT"}
         - {source: AA, destination: AE, header: "TOF_FUNCTIONAL-RESULT"}
         - {source: AB, destination: AF, header: "z-speed-150-current-1.5"}
-        - {source: AC, destination: AI, header: "z-speed-150-current-1.0"}
-        - {source: AD, destination: AK, header: "z-speed-150-current-0.8"}
+        - {source: AC, destination: AG, header: "z-speed-150-current-1.0"}
+        - {source: AD, destination: AH, header: "z-speed-150-current-0.8"}
+        - {source: AE, destination: AI, header: "z-speed-150-current-0.7"}
+        - {source: AF, destination: AJ, header: "z-speed-150-current-0.6"}
+        - {source: AG, destination: AK, header: "z-speed-150-current-0.5"}
         - {source: AH, destination: AL, header: "z-speed-180-current-1.5"}
-        - {source: AI, destination: AO, header: "z-speed-180-current-1.0"}
-        - {source: AJ, destination: AQ, header: "z-speed-180-current-0.8"}
+        - {source: AI, destination: AM, header: "z-speed-180-current-1.0"}
+        - {source: AJ, destination: AN, header: "z-speed-180-current-0.8"}
+        - {source: AK, destination: AO, header: "z-speed-180-current-0.7"}
+        - {source: AL, destination: AP, header: "z-speed-180-current-0.6"}
+        - {source: AM, destination: AQ, header: "z-speed-180-current-0.5"}
         - {source: AN, destination: AR, header: "Z_AXIS_CURRENT_SPEED-RESULT"}
         - {source: AO, destination: AS, header: "x-speed-200-current-1.5"}
-        - {source: AP, destination: AU, header: "x-speed-200-current-1.0"}
-        - {source: AQ, destination: AV, header: "x-speed-200-current-0.8"}
-        - {source: AR, destination: AW, header: "x-speed-200-current-0.7"}
-        - {source: AS, destination: AX, header: "x-speed-200-current-0.6"}
+        - {source: AP, destination: AT, header: "x-speed-200-current-1.0"}
+        - {source: AQ, destination: AU, header: "x-speed-200-current-0.8"}
+        - {source: AR, destination: AV, header: "x-speed-200-current-0.7"}
+        - {source: AS, destination: AW, header: "x-speed-200-current-0.6"}
+        - {source: AT, destination: AX, header: "x-speed-200-current-0.5"}
         - {source: AU, destination: AY, header: "x-speed-250-current-1.5"}
-        - {source: AV, destination: BA, header: "x-speed-250-current-1.0"}
-        - {source: AW, destination: BB, header: "x-speed-250-current-0.8"}
-        - {source: AX, destination: BC, header: "x-speed-250-current-0.7"}
-        - {source: AY, destination: BD, header: "x-speed-250-current-0.6"}
+        - {source: AV, destination: AZ, header: "x-speed-250-current-1.0"}
+        - {source: AW, destination: BA, header: "x-speed-250-current-0.8"}
+        - {source: AX, destination: BB, header: "x-speed-250-current-0.7"}
+        - {source: AY, destination: BC, header: "x-speed-250-current-0.6"}
+        - {source: AZ, destination: BD, header: "x-speed-250-current-0.5"}
         - {source: BA, destination: BE, header: "X_AXIS_CURRENT_SPEED-RESULT"}
         - {source: BB, destination: BF, header: "l-speed-150-current-1.5"}
         - {source: BC, destination: BG, header: "l-speed-150-current-0.8"}
@@ -2247,3 +2334,74 @@ stacker_update_cycle_qc:
       pastelineRange:
         star: F
         end: BY
+      # BD tracker still uses older z/x current tiers; keep header-name mapping
+      # (drops template 0.7/0.6/0.5 z and 0.5 x; blanks tracker 1.2/1.1/0.9 and x 1.2).
+      tracker_column_alignment:
+        source_start: C
+        source_end: BU
+        destination_start: G
+        destination_end: BY
+        columns:
+          - {source: C, destination: G, header: "Serial Number"}
+          - {source: D, destination: H, header: "Failed or Not test items", tracker_header: "Failed Items"}
+          - {source: E, destination: I, header: "Protocol Test"}
+          - {source: F, destination: J, header: "Operator"}
+          - {source: G, destination: K, header: "Firmware"}
+          - {source: H, destination: L, header: "Test Date"}
+          - {source: I, destination: M, header: "META_DATA - RESULT"}
+          - {source: J, destination: N, header: "CONNECTIVITY - RESULT"}
+          - {source: K, destination: O, header: "trigger-estop"}
+          - {source: L, destination: P, header: "x-move-disabled"}
+          - {source: M, destination: Q, header: "z-move-disabled"}
+          - {source: N, destination: R, header: "l-move-disabled"}
+          - {source: O, destination: S, header: "untrigger-estop"}
+          - {source: P, destination: T, header: "ESTOP-RESULT"}
+          - {source: Q, destination: U, header: "DOOR_SWITCH-RESULT"}
+          - {source: R, destination: V, header: "Z_AXIS_BASIC-RESULT"}
+          - {source: S, destination: W, header: "X_AXIS_BASIC-RESULT"}
+          - {source: T, destination: X, header: "L_AXIS_BASIC-RESULT"}
+          - {source: U, destination: Y, header: "STALLGUARD-RESULT"}
+          - {source: V, destination: Z, header: "UI_LEDS-RESULT"}
+          - {source: W, destination: AA, header: "UV_LOCKOUT_SWITCH -RESULT"}
+          - {source: X, destination: AB, header: "INSTALL_DETECTION-RESULT"}
+          - {source: Y, destination: AC, header: "X_TOF_BASIC-RESULT"}
+          - {source: Z, destination: AD, header: "Z_TOF_BASIC-RESULT"}
+          - {source: AA, destination: AE, header: "TOF_FUNCTIONAL-RESULT"}
+          - {source: AB, destination: AF, header: "z-speed-150-current-1.5"}
+          - {source: AC, destination: AI, header: "z-speed-150-current-1.0"}
+          - {source: AD, destination: AK, header: "z-speed-150-current-0.8"}
+          - {source: AH, destination: AL, header: "z-speed-180-current-1.5"}
+          - {source: AI, destination: AO, header: "z-speed-180-current-1.0"}
+          - {source: AJ, destination: AQ, header: "z-speed-180-current-0.8"}
+          - {source: AN, destination: AR, header: "Z_AXIS_CURRENT_SPEED-RESULT"}
+          - {source: AO, destination: AS, header: "x-speed-200-current-1.5"}
+          - {source: AP, destination: AU, header: "x-speed-200-current-1.0"}
+          - {source: AQ, destination: AV, header: "x-speed-200-current-0.8"}
+          - {source: AR, destination: AW, header: "x-speed-200-current-0.7"}
+          - {source: AS, destination: AX, header: "x-speed-200-current-0.6"}
+          - {source: AU, destination: AY, header: "x-speed-250-current-1.5"}
+          - {source: AV, destination: BA, header: "x-speed-250-current-1.0"}
+          - {source: AW, destination: BB, header: "x-speed-250-current-0.8"}
+          - {source: AX, destination: BC, header: "x-speed-250-current-0.7"}
+          - {source: AY, destination: BD, header: "x-speed-250-current-0.6"}
+          - {source: BA, destination: BE, header: "X_AXIS_CURRENT_SPEED-RESULT"}
+          - {source: BB, destination: BF, header: "l-speed-150-current-1.5"}
+          - {source: BC, destination: BG, header: "l-speed-150-current-0.8"}
+          - {source: BD, destination: BH, header: "l-speed-150-current-0.7"}
+          - {source: BE, destination: BI, header: "l-speed-150-current-0.6"}
+          - {source: BF, destination: BJ, header: "l-speed-150-current-0.5"}
+          - {source: BG, destination: BK, header: "l-speed-150-current-0.4"}
+          - {source: BH, destination: BL, header: "l-speed-100-current-1.5"}
+          - {source: BI, destination: BM, header: "l-speed-100-current-0.8"}
+          - {source: BJ, destination: BN, header: "l-speed-100-current-0.7"}
+          - {source: BK, destination: BO, header: "l-speed-100-current-0.6"}
+          - {source: BL, destination: BP, header: "l-speed-100-current-0.5"}
+          - {source: BM, destination: BQ, header: "l-speed-100-current-0.4"}
+          - {source: BN, destination: BR, header: "l-speed-50-current-1.5"}
+          - {source: BO, destination: BS, header: "l-speed-50-current-0.8"}
+          - {source: BP, destination: BT, header: "l-speed-50-current-0.7"}
+          - {source: BQ, destination: BU, header: "l-speed-50-current-0.6"}
+          - {source: BR, destination: BV, header: "l-speed-50-current-0.5"}
+          - {source: BS, destination: BW, header: "l-speed-50-current-0.4"}
+          - {source: BT, destination: BX, header: "L_AXIS_CURRENT_SPEED-RESULT"}
+          - {source: BU, destination: BY, header: "500x CYCLING"}
