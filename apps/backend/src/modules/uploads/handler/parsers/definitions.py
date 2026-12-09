@@ -345,6 +345,16 @@ PARSER_DEFINITIONS: dict[str, CsvParserDefinition] = {
         test_type=TestTypes.Vacuum_QC,
         **GENERAl_QC_DEFINITION,
     ),
+    "stacker_update_assembly_qc": CsvParserDefinition(
+        upload_config_key="stacker_update_assembly_qc",
+        test_type=TestTypes.Assembly_QC,
+        **GENERAl_QC_DEFINITION,
+    ),
+    "stacker_update_cycle_qc": CsvParserDefinition(
+        upload_config_key="stacker_update_cycle_qc",
+        test_type=TestTypes.Cycle_QC,
+        **GENERAl_QC_DEFINITION,
+    ),
 }
 
 

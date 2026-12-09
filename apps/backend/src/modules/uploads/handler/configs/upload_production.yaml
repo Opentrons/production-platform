@@ -1933,3 +1933,219 @@ vacuum_update_qc:
       pastelineRange:
         star: G
         end: DE
+
+stacker_update_assembly_qc:
+- ifupdate: true
+  spreadsheet_strategy: reuse_within_workflow
+  ifcopytemplate:
+    default: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+  csv_target_sheet_name: Diagnostic Test Results
+  result_cell: '!B7:B7'
+  total_result_cell: '!B5:B5'
+  Range:
+  - A-AWU
+  ifcopydata:
+  - off/on: true
+    summary_source_sheet_name: Test Summary
+    failures: '!B6:B6'
+    copyRange:
+    - '!C3:BU3'
+  ifpaste:
+  - off/on: true
+    pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+    pastelineRange:
+      star: F
+      end: BY
+    unit_tracker_tab: ''
+  unit_tracker_sheet:
+    fumulu: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    1: 1JzlKsQMGZK3f3knR4JhCZaLML2hwzrfV
+    2: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    3: 1nRxHtFYhNgxB4Z-iqt9NXIwFOaQXsO0g
+    4: 1v5mE2EVMitfdLXHgFKhm_LnSmeBy5oit
+    5: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    6: 1QqgwMqDCZfxhO46juZHOMVLs_qpbjxwD
+    7: 1uLF3tYOyUKtccPjGnuxbHK4CGSpTrB_-
+    8: 1RyyUHQpq3jDOd8igJNd42EauEwStvfPs
+    9: 1WodmlolKRzkQqSkdx0sXwmwW86ZgmaMf
+    10: 16OVPOC3jQ_77sCknQBssswTOlnPF6vJ_
+    11: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    12: 1dwvAkL1ovlUKYHanc6vWyxPBQ1I39Ow9
+  ifupdaterawdata:
+    fumulu: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    1: 1hfQR843QLzNmf5RVtLE4XAi1C0WqjCea
+    2: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    3: 1uTUMboIvJ5g8gfYrw9IZyuue4Cs_aw5B
+    4: 18-zA6pEnBiVcKeQlD1r-6KqSBwrSq4-1
+    5: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    6: 1GOGEJ3b3TerrWiLiBxo9lKwaFDgFxvtk
+    7: 1cCcqKkH25Qm4oj2BzrtpflpvL1jl3FSh
+    8: 1UoPYlclT_9GK4YekqpIUmRN28IIbrVZi
+    9: 1q2whxwtDy4f21FOdLoU67nH4mnxEW76r
+    10: 1rxOp7_MX5oYxTA0KZb_cr01oAkzxmr5Y
+    11: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    12: 1prw-ZMt7uMKy9_zkTfyMyFcuOkEt1iMG
+  oem:
+    Opentrons:
+      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+      result_cell: '!B7:B7'
+      total_result_cell: '!B5:B5'
+      failures: '!B6:B6'
+      copyRange:
+      - '!C3:BU3'
+      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+      pastelineRange:
+        star: F
+        end: BY
+    Ultima:
+      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+      result_cell: '!B7:B7'
+      total_result_cell: '!B5:B5'
+      failures: '!B6:B6'
+      copyRange:
+      - '!C3:BU3'
+      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+      pastelineRange:
+        star: F
+        end: BY
+    BD:
+      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+      result_cell: '!B7:B7'
+      total_result_cell: '!B5:B5'
+      failures: '!B6:B6'
+      copyRange:
+      - '!C3:BU3'
+      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+      pastelineRange:
+        star: F
+        end: BY
+    Millipore:
+      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+      result_cell: '!B7:B7'
+      total_result_cell: '!B5:B5'
+      failures: '!B6:B6'
+      copyRange:
+      - '!C3:BU3'
+      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+      pastelineRange:
+        star: F
+        end: BY
+    Sf:
+      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+      result_cell: '!B7:B7'
+      total_result_cell: '!B5:B5'
+      failures: '!B6:B6'
+      copyRange:
+      - '!C3:BU3'
+      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+      pastelineRange:
+        star: F
+        end: BY
+
+stacker_update_cycle_qc:
+- ifupdate: true
+  spreadsheet_strategy: reuse_within_workflow
+  ifcopytemplate:
+    default: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+  csv_target_sheet_name: Cycling Test Results
+  result_cell: '!B8:B8'
+  total_result_cell: '!B5:B5'
+  Range:
+  - A-Z
+  ifcopydata:
+  - off/on: true
+    summary_source_sheet_name: Test Summary
+    failures: '!B6:B6'
+    copyRange:
+    - '!C3:BU3'
+  ifpaste:
+  - off/on: true
+    pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+    pastelineRange:
+      star: F
+      end: BY
+    unit_tracker_tab: ''
+  unit_tracker_sheet:
+    fumulu: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    1: 1JzlKsQMGZK3f3knR4JhCZaLML2hwzrfV
+    2: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    3: 1nRxHtFYhNgxB4Z-iqt9NXIwFOaQXsO0g
+    4: 1v5mE2EVMitfdLXHgFKhm_LnSmeBy5oit
+    5: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    6: 1QqgwMqDCZfxhO46juZHOMVLs_qpbjxwD
+    7: 1uLF3tYOyUKtccPjGnuxbHK4CGSpTrB_-
+    8: 1RyyUHQpq3jDOd8igJNd42EauEwStvfPs
+    9: 1WodmlolKRzkQqSkdx0sXwmwW86ZgmaMf
+    10: 16OVPOC3jQ_77sCknQBssswTOlnPF6vJ_
+    11: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    12: 1dwvAkL1ovlUKYHanc6vWyxPBQ1I39Ow9
+  ifupdaterawdata:
+    fumulu: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    1: 1hfQR843QLzNmf5RVtLE4XAi1C0WqjCea
+    2: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    3: 1uTUMboIvJ5g8gfYrw9IZyuue4Cs_aw5B
+    4: 18-zA6pEnBiVcKeQlD1r-6KqSBwrSq4-1
+    5: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    6: 1GOGEJ3b3TerrWiLiBxo9lKwaFDgFxvtk
+    7: 1cCcqKkH25Qm4oj2BzrtpflpvL1jl3FSh
+    8: 1UoPYlclT_9GK4YekqpIUmRN28IIbrVZi
+    9: 1q2whxwtDy4f21FOdLoU67nH4mnxEW76r
+    10: 1rxOp7_MX5oYxTA0KZb_cr01oAkzxmr5Y
+    11: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    12: 1prw-ZMt7uMKy9_zkTfyMyFcuOkEt1iMG
+  oem:
+    Opentrons:
+      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+      result_cell: '!B8:B8'
+      total_result_cell: '!B5:B5'
+      failures: '!B6:B6'
+      copyRange:
+      - '!C3:BU3'
+      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+      pastelineRange:
+        star: F
+        end: BY
+    Ultima:
+      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+      result_cell: '!B8:B8'
+      total_result_cell: '!B5:B5'
+      failures: '!B6:B6'
+      copyRange:
+      - '!C3:BU3'
+      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+      pastelineRange:
+        star: F
+        end: BY
+    BD:
+      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+      result_cell: '!B8:B8'
+      total_result_cell: '!B5:B5'
+      failures: '!B6:B6'
+      copyRange:
+      - '!C3:BU3'
+      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+      pastelineRange:
+        star: F
+        end: BY
+    Millipore:
+      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+      result_cell: '!B8:B8'
+      total_result_cell: '!B5:B5'
+      failures: '!B6:B6'
+      copyRange:
+      - '!C3:BU3'
+      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+      pastelineRange:
+        star: F
+        end: BY
+    Sf:
+      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
+      result_cell: '!B8:B8'
+      total_result_cell: '!B5:B5'
+      failures: '!B6:B6'
+      copyRange:
+      - '!C3:BU3'
+      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
+      pastelineRange:
+        star: F
+        end: BY
