@@ -1959,32 +1959,114 @@ stacker_update_assembly_qc:
     unit_tracker_tab: ''
   unit_tracker_sheet:
     fumulu: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
-    1: 1JzlKsQMGZK3f3knR4JhCZaLML2hwzrfV
+    1: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
     2: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
-    3: 1nRxHtFYhNgxB4Z-iqt9NXIwFOaQXsO0g
-    4: 1v5mE2EVMitfdLXHgFKhm_LnSmeBy5oit
+    3: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    4: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
     5: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
-    6: 1QqgwMqDCZfxhO46juZHOMVLs_qpbjxwD
-    7: 1uLF3tYOyUKtccPjGnuxbHK4CGSpTrB_-
-    8: 1RyyUHQpq3jDOd8igJNd42EauEwStvfPs
-    9: 1WodmlolKRzkQqSkdx0sXwmwW86ZgmaMf
-    10: 16OVPOC3jQ_77sCknQBssswTOlnPF6vJ_
+    6: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    7: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    8: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    9: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    10: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
     11: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
-    12: 1dwvAkL1ovlUKYHanc6vWyxPBQ1I39Ow9
+    12: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
   ifupdaterawdata:
     fumulu: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
-    1: 1hfQR843QLzNmf5RVtLE4XAi1C0WqjCea
+    1: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
     2: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
-    3: 1uTUMboIvJ5g8gfYrw9IZyuue4Cs_aw5B
-    4: 18-zA6pEnBiVcKeQlD1r-6KqSBwrSq4-1
+    3: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    4: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
     5: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
-    6: 1GOGEJ3b3TerrWiLiBxo9lKwaFDgFxvtk
-    7: 1cCcqKkH25Qm4oj2BzrtpflpvL1jl3FSh
-    8: 1UoPYlclT_9GK4YekqpIUmRN28IIbrVZi
-    9: 1q2whxwtDy4f21FOdLoU67nH4mnxEW76r
-    10: 1rxOp7_MX5oYxTA0KZb_cr01oAkzxmr5Y
+    6: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    7: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    8: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    9: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    10: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
     11: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
-    12: 1prw-ZMt7uMKy9_zkTfyMyFcuOkEt1iMG
+    12: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+  # TEMPORARY (testing only): the stacker unit template's Test Summary B5-B8 have no
+  # Pass/Fail formulas yet. Empty result cells (B5/B7/B8) and empty failures (B6,
+  # including the "N/A" fallback) are treated as this value. Remove once formulas exist.
+  temporary_empty_result_default: Pass
+  # Stacker currently only distinguishes Opentrons and BD. Any other OEM fails
+  # clearly before a template spreadsheet is copied.
+  allowed_oems:
+  - Opentrons
+  - BD
+  # Static header-based alignment: unit template 'Test Summary' C3:BU3 -> tracker G:BY.
+  # source columns are relative to source_start (C); destination relative to destination_start (G).
+  # Template columns without a tracker match (z-150/z-180 0.7/0.6/0.5, x-200/x-250 0.5) are dropped;
+  # tracker columns without a template match (1.2/1.1/0.9 tiers) stay blank. BZ-CC are ignored.
+  tracker_column_alignment:
+    source_start: C
+    source_end: BU
+    destination_start: G
+    destination_end: BY
+    columns:
+        - {source: C, destination: G, header: "Serial Number"}
+        - {source: D, destination: H, header: "Failed or Not test items", tracker_header: "Failed Items"}
+        - {source: E, destination: I, header: "Protocol Test"}
+        - {source: F, destination: J, header: "Operator"}
+        - {source: G, destination: K, header: "Firmware"}
+        - {source: H, destination: L, header: "Test Date"}
+        - {source: I, destination: M, header: "META_DATA - RESULT"}
+        - {source: J, destination: N, header: "CONNECTIVITY - RESULT"}
+        - {source: K, destination: O, header: "trigger-estop"}
+        - {source: L, destination: P, header: "x-move-disabled"}
+        - {source: M, destination: Q, header: "z-move-disabled"}
+        - {source: N, destination: R, header: "l-move-disabled"}
+        - {source: O, destination: S, header: "untrigger-estop"}
+        - {source: P, destination: T, header: "ESTOP-RESULT"}
+        - {source: Q, destination: U, header: "DOOR_SWITCH-RESULT"}
+        - {source: R, destination: V, header: "Z_AXIS_BASIC-RESULT"}
+        - {source: S, destination: W, header: "X_AXIS_BASIC-RESULT"}
+        - {source: T, destination: X, header: "L_AXIS_BASIC-RESULT"}
+        - {source: U, destination: Y, header: "STALLGUARD-RESULT"}
+        - {source: V, destination: Z, header: "UI_LEDS-RESULT"}
+        - {source: W, destination: AA, header: "UV_LOCKOUT_SWITCH -RESULT"}
+        - {source: X, destination: AB, header: "INSTALL_DETECTION-RESULT"}
+        - {source: Y, destination: AC, header: "X_TOF_BASIC-RESULT"}
+        - {source: Z, destination: AD, header: "Z_TOF_BASIC-RESULT"}
+        - {source: AA, destination: AE, header: "TOF_FUNCTIONAL-RESULT"}
+        - {source: AB, destination: AF, header: "z-speed-150-current-1.5"}
+        - {source: AC, destination: AI, header: "z-speed-150-current-1.0"}
+        - {source: AD, destination: AK, header: "z-speed-150-current-0.8"}
+        - {source: AH, destination: AL, header: "z-speed-180-current-1.5"}
+        - {source: AI, destination: AO, header: "z-speed-180-current-1.0"}
+        - {source: AJ, destination: AQ, header: "z-speed-180-current-0.8"}
+        - {source: AN, destination: AR, header: "Z_AXIS_CURRENT_SPEED-RESULT"}
+        - {source: AO, destination: AS, header: "x-speed-200-current-1.5"}
+        - {source: AP, destination: AU, header: "x-speed-200-current-1.0"}
+        - {source: AQ, destination: AV, header: "x-speed-200-current-0.8"}
+        - {source: AR, destination: AW, header: "x-speed-200-current-0.7"}
+        - {source: AS, destination: AX, header: "x-speed-200-current-0.6"}
+        - {source: AU, destination: AY, header: "x-speed-250-current-1.5"}
+        - {source: AV, destination: BA, header: "x-speed-250-current-1.0"}
+        - {source: AW, destination: BB, header: "x-speed-250-current-0.8"}
+        - {source: AX, destination: BC, header: "x-speed-250-current-0.7"}
+        - {source: AY, destination: BD, header: "x-speed-250-current-0.6"}
+        - {source: BA, destination: BE, header: "X_AXIS_CURRENT_SPEED-RESULT"}
+        - {source: BB, destination: BF, header: "l-speed-150-current-1.5"}
+        - {source: BC, destination: BG, header: "l-speed-150-current-0.8"}
+        - {source: BD, destination: BH, header: "l-speed-150-current-0.7"}
+        - {source: BE, destination: BI, header: "l-speed-150-current-0.6"}
+        - {source: BF, destination: BJ, header: "l-speed-150-current-0.5"}
+        - {source: BG, destination: BK, header: "l-speed-150-current-0.4"}
+        - {source: BH, destination: BL, header: "l-speed-100-current-1.5"}
+        - {source: BI, destination: BM, header: "l-speed-100-current-0.8"}
+        - {source: BJ, destination: BN, header: "l-speed-100-current-0.7"}
+        - {source: BK, destination: BO, header: "l-speed-100-current-0.6"}
+        - {source: BL, destination: BP, header: "l-speed-100-current-0.5"}
+        - {source: BM, destination: BQ, header: "l-speed-100-current-0.4"}
+        - {source: BN, destination: BR, header: "l-speed-50-current-1.5"}
+        - {source: BO, destination: BS, header: "l-speed-50-current-0.8"}
+        - {source: BP, destination: BT, header: "l-speed-50-current-0.7"}
+        - {source: BQ, destination: BU, header: "l-speed-50-current-0.6"}
+        - {source: BR, destination: BV, header: "l-speed-50-current-0.5"}
+        - {source: BS, destination: BW, header: "l-speed-50-current-0.4"}
+        - {source: BT, destination: BX, header: "L_AXIS_CURRENT_SPEED-RESULT"}
+        - {source: BU, destination: BY, header: "500x CYCLING"}
   oem:
     Opentrons:
       copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
@@ -1997,40 +2079,7 @@ stacker_update_assembly_qc:
       pastelineRange:
         star: F
         end: BY
-    Ultima:
-      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
-      result_cell: '!B7:B7'
-      total_result_cell: '!B5:B5'
-      failures: '!B6:B6'
-      copyRange:
-      - '!C3:BU3'
-      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
-      pastelineRange:
-        star: F
-        end: BY
     BD:
-      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
-      result_cell: '!B7:B7'
-      total_result_cell: '!B5:B5'
-      failures: '!B6:B6'
-      copyRange:
-      - '!C3:BU3'
-      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
-      pastelineRange:
-        star: F
-        end: BY
-    Millipore:
-      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
-      result_cell: '!B7:B7'
-      total_result_cell: '!B5:B5'
-      failures: '!B6:B6'
-      copyRange:
-      - '!C3:BU3'
-      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
-      pastelineRange:
-        star: F
-        end: BY
-    Sf:
       copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
       result_cell: '!B7:B7'
       total_result_cell: '!B5:B5'
@@ -2067,32 +2116,114 @@ stacker_update_cycle_qc:
     unit_tracker_tab: ''
   unit_tracker_sheet:
     fumulu: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
-    1: 1JzlKsQMGZK3f3knR4JhCZaLML2hwzrfV
+    1: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
     2: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
-    3: 1nRxHtFYhNgxB4Z-iqt9NXIwFOaQXsO0g
-    4: 1v5mE2EVMitfdLXHgFKhm_LnSmeBy5oit
+    3: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    4: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
     5: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
-    6: 1QqgwMqDCZfxhO46juZHOMVLs_qpbjxwD
-    7: 1uLF3tYOyUKtccPjGnuxbHK4CGSpTrB_-
-    8: 1RyyUHQpq3jDOd8igJNd42EauEwStvfPs
-    9: 1WodmlolKRzkQqSkdx0sXwmwW86ZgmaMf
-    10: 16OVPOC3jQ_77sCknQBssswTOlnPF6vJ_
+    6: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    7: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    8: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    9: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
+    10: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
     11: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
-    12: 1dwvAkL1ovlUKYHanc6vWyxPBQ1I39Ow9
+    12: 1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_
   ifupdaterawdata:
     fumulu: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
-    1: 1hfQR843QLzNmf5RVtLE4XAi1C0WqjCea
+    1: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
     2: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
-    3: 1uTUMboIvJ5g8gfYrw9IZyuue4Cs_aw5B
-    4: 18-zA6pEnBiVcKeQlD1r-6KqSBwrSq4-1
+    3: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    4: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
     5: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
-    6: 1GOGEJ3b3TerrWiLiBxo9lKwaFDgFxvtk
-    7: 1cCcqKkH25Qm4oj2BzrtpflpvL1jl3FSh
-    8: 1UoPYlclT_9GK4YekqpIUmRN28IIbrVZi
-    9: 1q2whxwtDy4f21FOdLoU67nH4mnxEW76r
-    10: 1rxOp7_MX5oYxTA0KZb_cr01oAkzxmr5Y
+    6: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    7: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    8: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    9: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+    10: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
     11: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
-    12: 1prw-ZMt7uMKy9_zkTfyMyFcuOkEt1iMG
+    12: 1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu
+  # TEMPORARY (testing only): the stacker unit template's Test Summary B5-B8 have no
+  # Pass/Fail formulas yet. Empty result cells (B5/B7/B8) and empty failures (B6,
+  # including the "N/A" fallback) are treated as this value. Remove once formulas exist.
+  temporary_empty_result_default: Pass
+  # Stacker currently only distinguishes Opentrons and BD. Any other OEM fails
+  # clearly before a template spreadsheet is copied.
+  allowed_oems:
+  - Opentrons
+  - BD
+  # Static header-based alignment: unit template 'Test Summary' C3:BU3 -> tracker G:BY.
+  # source columns are relative to source_start (C); destination relative to destination_start (G).
+  # Template columns without a tracker match (z-150/z-180 0.7/0.6/0.5, x-200/x-250 0.5) are dropped;
+  # tracker columns without a template match (1.2/1.1/0.9 tiers) stay blank. BZ-CC are ignored.
+  tracker_column_alignment:
+    source_start: C
+    source_end: BU
+    destination_start: G
+    destination_end: BY
+    columns:
+        - {source: C, destination: G, header: "Serial Number"}
+        - {source: D, destination: H, header: "Failed or Not test items", tracker_header: "Failed Items"}
+        - {source: E, destination: I, header: "Protocol Test"}
+        - {source: F, destination: J, header: "Operator"}
+        - {source: G, destination: K, header: "Firmware"}
+        - {source: H, destination: L, header: "Test Date"}
+        - {source: I, destination: M, header: "META_DATA - RESULT"}
+        - {source: J, destination: N, header: "CONNECTIVITY - RESULT"}
+        - {source: K, destination: O, header: "trigger-estop"}
+        - {source: L, destination: P, header: "x-move-disabled"}
+        - {source: M, destination: Q, header: "z-move-disabled"}
+        - {source: N, destination: R, header: "l-move-disabled"}
+        - {source: O, destination: S, header: "untrigger-estop"}
+        - {source: P, destination: T, header: "ESTOP-RESULT"}
+        - {source: Q, destination: U, header: "DOOR_SWITCH-RESULT"}
+        - {source: R, destination: V, header: "Z_AXIS_BASIC-RESULT"}
+        - {source: S, destination: W, header: "X_AXIS_BASIC-RESULT"}
+        - {source: T, destination: X, header: "L_AXIS_BASIC-RESULT"}
+        - {source: U, destination: Y, header: "STALLGUARD-RESULT"}
+        - {source: V, destination: Z, header: "UI_LEDS-RESULT"}
+        - {source: W, destination: AA, header: "UV_LOCKOUT_SWITCH -RESULT"}
+        - {source: X, destination: AB, header: "INSTALL_DETECTION-RESULT"}
+        - {source: Y, destination: AC, header: "X_TOF_BASIC-RESULT"}
+        - {source: Z, destination: AD, header: "Z_TOF_BASIC-RESULT"}
+        - {source: AA, destination: AE, header: "TOF_FUNCTIONAL-RESULT"}
+        - {source: AB, destination: AF, header: "z-speed-150-current-1.5"}
+        - {source: AC, destination: AI, header: "z-speed-150-current-1.0"}
+        - {source: AD, destination: AK, header: "z-speed-150-current-0.8"}
+        - {source: AH, destination: AL, header: "z-speed-180-current-1.5"}
+        - {source: AI, destination: AO, header: "z-speed-180-current-1.0"}
+        - {source: AJ, destination: AQ, header: "z-speed-180-current-0.8"}
+        - {source: AN, destination: AR, header: "Z_AXIS_CURRENT_SPEED-RESULT"}
+        - {source: AO, destination: AS, header: "x-speed-200-current-1.5"}
+        - {source: AP, destination: AU, header: "x-speed-200-current-1.0"}
+        - {source: AQ, destination: AV, header: "x-speed-200-current-0.8"}
+        - {source: AR, destination: AW, header: "x-speed-200-current-0.7"}
+        - {source: AS, destination: AX, header: "x-speed-200-current-0.6"}
+        - {source: AU, destination: AY, header: "x-speed-250-current-1.5"}
+        - {source: AV, destination: BA, header: "x-speed-250-current-1.0"}
+        - {source: AW, destination: BB, header: "x-speed-250-current-0.8"}
+        - {source: AX, destination: BC, header: "x-speed-250-current-0.7"}
+        - {source: AY, destination: BD, header: "x-speed-250-current-0.6"}
+        - {source: BA, destination: BE, header: "X_AXIS_CURRENT_SPEED-RESULT"}
+        - {source: BB, destination: BF, header: "l-speed-150-current-1.5"}
+        - {source: BC, destination: BG, header: "l-speed-150-current-0.8"}
+        - {source: BD, destination: BH, header: "l-speed-150-current-0.7"}
+        - {source: BE, destination: BI, header: "l-speed-150-current-0.6"}
+        - {source: BF, destination: BJ, header: "l-speed-150-current-0.5"}
+        - {source: BG, destination: BK, header: "l-speed-150-current-0.4"}
+        - {source: BH, destination: BL, header: "l-speed-100-current-1.5"}
+        - {source: BI, destination: BM, header: "l-speed-100-current-0.8"}
+        - {source: BJ, destination: BN, header: "l-speed-100-current-0.7"}
+        - {source: BK, destination: BO, header: "l-speed-100-current-0.6"}
+        - {source: BL, destination: BP, header: "l-speed-100-current-0.5"}
+        - {source: BM, destination: BQ, header: "l-speed-100-current-0.4"}
+        - {source: BN, destination: BR, header: "l-speed-50-current-1.5"}
+        - {source: BO, destination: BS, header: "l-speed-50-current-0.8"}
+        - {source: BP, destination: BT, header: "l-speed-50-current-0.7"}
+        - {source: BQ, destination: BU, header: "l-speed-50-current-0.6"}
+        - {source: BR, destination: BV, header: "l-speed-50-current-0.5"}
+        - {source: BS, destination: BW, header: "l-speed-50-current-0.4"}
+        - {source: BT, destination: BX, header: "L_AXIS_CURRENT_SPEED-RESULT"}
+        - {source: BU, destination: BY, header: "500x CYCLING"}
   oem:
     Opentrons:
       copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
@@ -2105,40 +2236,7 @@ stacker_update_cycle_qc:
       pastelineRange:
         star: F
         end: BY
-    Ultima:
-      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
-      result_cell: '!B8:B8'
-      total_result_cell: '!B5:B5'
-      failures: '!B6:B6'
-      copyRange:
-      - '!C3:BU3'
-      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
-      pastelineRange:
-        star: F
-        end: BY
     BD:
-      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
-      result_cell: '!B8:B8'
-      total_result_cell: '!B5:B5'
-      failures: '!B6:B6'
-      copyRange:
-      - '!C3:BU3'
-      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
-      pastelineRange:
-        star: F
-        end: BY
-    Millipore:
-      copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
-      result_cell: '!B8:B8'
-      total_result_cell: '!B5:B5'
-      failures: '!B6:B6'
-      copyRange:
-      - '!C3:BU3'
-      pastefileid: 1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c
-      pastelineRange:
-        star: F
-        end: BY
-    Sf:
       copytemplate: 1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY
       result_cell: '!B8:B8'
       total_result_cell: '!B5:B5'

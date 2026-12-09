@@ -279,7 +279,10 @@ class SpreadsheetUploadWorkflow:
                 result_cell,
                 use_total_result_cell,
             )
-            result_value = self.uploader.get_sheet_cell_value(updatefileid, sheet_name, result_cell)
+            result_value = self.uploader.apply_temporary_result_default(
+                plan.yaml_cfg,
+                self.uploader.get_sheet_cell_value(updatefileid, sheet_name, result_cell),
+            )
             failures_cfg = self.uploader.pick_config_value(
                 copy_cfg, "failures", "Ultimafailures", plan.is_ultima
             ) or "N/A"
@@ -288,12 +291,18 @@ class SpreadsheetUploadWorkflow:
                 failures = self.uploader.get_sheet_cell_value(
                     updatefileid, sheet_name, str(failures_cfg).strip(), default="N/A"
                 ) or "N/A"
+            failures = self.uploader.apply_temporary_result_default(
+                plan.yaml_cfg, failures, treat_na_as_empty=True
+            )
             total_result = result_value
             if use_total_result_cell and plan.total_result_cell:
-                total_result = self.uploader.get_sheet_cell_value(
-                    updatefileid,
-                    sheet_name,
-                    plan.total_result_cell,
+                total_result = self.uploader.apply_temporary_result_default(
+                    plan.yaml_cfg,
+                    self.uploader.get_sheet_cell_value(
+                        updatefileid,
+                        sheet_name,
+                        plan.total_result_cell,
+                    ),
                 )
             self._set_upload_result(
                 plan,
@@ -360,11 +369,23 @@ class SpreadsheetUploadWorkflow:
                 plan.is_ultima,
             )
             logger.info(f"Trying to paste result to {tracker_sheet_name}")
+            tracker_rows = copy_data_list[index][0]
+            alignment_cfg = plan.yaml_cfg.get("tracker_column_alignment")
+            if alignment_cfg:
+                try:
+                    tracker_rows = self.uploader.align_tracker_rows_by_column_mapping(
+                        tracker_rows, alignment_cfg
+                    )
+                except (KeyError, ValueError, TypeError) as exc:
+                    logger.error("Tracker column alignment failed: %s", exc)
+                    plan.result.set_error(f"总表列对齐配置错误: {exc}")
+                    plan.result.set_unit_tracker("N/A")
+                    continue
             if self.uploader.paste_row_to_tracker(
                 paste_file_id,
                 tracker_sheet_name,
                 paste_range,
-                copy_data_list[index][0],
+                tracker_rows,
                 sheet_link=sheetlink,
                 sheet_link_index=plan.sheet_link_index,
                 sheet_link_mode=plan.sheet_link_mode,

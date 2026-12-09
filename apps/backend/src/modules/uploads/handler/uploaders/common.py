@@ -196,6 +196,94 @@ class UploadCommonMixin:
             column = chr(ord("A") + remainder) + column
         return column
 
+    # ------------------------------------------------------------------
+    # Stacker-only options (driven by stacker yaml keys; absent for other products)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def check_allowed_oem(yaml_cfg: dict, oem_type: str | None) -> str | None:
+        """Return an error message when the OEM is not in ``allowed_oems``.
+
+        Configs without ``allowed_oems`` accept every OEM (unchanged behaviour).
+        """
+        allowed = yaml_cfg.get("allowed_oems")
+        if not allowed:
+            return None
+        allowed_list = [str(item).strip() for item in allowed if str(item).strip()]
+        oem = str(oem_type or "").strip() or "Opentrons"
+        if oem.lower() in {item.lower() for item in allowed_list}:
+            return None
+        return (
+            f"Stacker upload does not support OEM '{oem}'. "
+            f"Allowed OEMs: {', '.join(allowed_list)}"
+        )
+
+    @staticmethod
+    def temporary_empty_result_default(yaml_cfg: dict) -> str:
+        return str(yaml_cfg.get("temporary_empty_result_default") or "").strip()
+
+    @classmethod
+    def apply_temporary_result_default(cls, yaml_cfg: dict, value, *, treat_na_as_empty: bool = False):
+        """TEMPORARY: replace an empty result/failures value with the configured default."""
+        default = cls.temporary_empty_result_default(yaml_cfg)
+        if not default:
+            return value
+        text = "" if value is None else str(value).strip()
+        if not text or (treat_na_as_empty and text.upper() == "N/A"):
+            return default
+        return value
+
+    @classmethod
+    def build_tracker_column_alignment(cls, alignment_cfg: dict) -> tuple[list[tuple[int, int]], int]:
+        """Return ([(source_index, destination_index), ...], destination_width).
+
+        Column letters are absolute sheet columns; indexes are relative to
+        ``source_start`` / ``destination_start``.
+        """
+        source_start = cls._column_to_number(str(alignment_cfg["source_start"]))
+        destination_start = cls._column_to_number(str(alignment_cfg["destination_start"]))
+        destination_end = cls._column_to_number(str(alignment_cfg["destination_end"]))
+        source_end = (
+            cls._column_to_number(str(alignment_cfg["source_end"]))
+            if alignment_cfg.get("source_end")
+            else None
+        )
+        width = destination_end - destination_start + 1
+        if width < 1:
+            raise ValueError("tracker_column_alignment: destination_end is before destination_start")
+        pairs: list[tuple[int, int]] = []
+        used_destinations: set[int] = set()
+        for entry in alignment_cfg.get("columns") or []:
+            source = cls._column_to_number(str(entry["source"]))
+            destination = cls._column_to_number(str(entry["destination"]))
+            if source < source_start or (source_end is not None and source > source_end):
+                raise ValueError(f"tracker_column_alignment: source column {entry['source']} outside source range")
+            if not destination_start <= destination <= destination_end:
+                raise ValueError(
+                    f"tracker_column_alignment: destination column {entry['destination']} outside destination range"
+                )
+            if destination in used_destinations:
+                raise ValueError(f"tracker_column_alignment: duplicate destination column {entry['destination']}")
+            used_destinations.add(destination)
+            pairs.append((source - source_start, destination - destination_start))
+        if not pairs:
+            raise ValueError("tracker_column_alignment: no columns configured")
+        return pairs, width
+
+    @classmethod
+    def align_tracker_rows_by_column_mapping(cls, rows: list, alignment_cfg: dict) -> list:
+        """Reorder summary rows from the unit template into tracker column order."""
+        pairs, width = cls.build_tracker_column_alignment(alignment_cfg)
+        aligned_rows = []
+        for row in rows or []:
+            row = list(row) if isinstance(row, (list, tuple)) else [row]
+            aligned = [""] * width
+            for source_index, destination_index in pairs:
+                if source_index < len(row):
+                    aligned[destination_index] = row[source_index]
+            aligned_rows.append(aligned)
+        return aligned_rows
+
     @classmethod
     def normalize_csv_columns(cls, configured_range: list[str]) -> list[str]:
         """Expand compact column entries such as ``A-AP`` into column names."""
