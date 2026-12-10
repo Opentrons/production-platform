@@ -16,6 +16,8 @@ UPLOAD_CONFIG_DIR = (
 )
 CONFIG_NAMES = ["upload_debug.yaml", "upload_production.yaml"]
 STACKER_KEYS = ["stacker_update_assembly_qc", "stacker_update_cycle_qc"]
+# Configs that intentionally use stacker-style tracker alignment / OEM guards.
+TRACKER_ALIGNMENT_KEYS = STACKER_KEYS + ["gripper_update_assembly_qc"]
 UNIT_FOLDER = "1Jd8yi74dIuoyNxswmuBtu26pgH-WxRy_"
 RAW_FOLDER = "1tnWOtur5GGNyISg2q02qSNoQMbgb4CMu"
 
@@ -120,7 +122,7 @@ def test_stacker_oem_blocks_only_opentrons_and_bd(config_name, key):
 def test_non_stacker_configs_do_not_get_stacker_only_keys(config_name):
     data = yaml.safe_load((UPLOAD_CONFIG_DIR / config_name).read_text(encoding="utf-8"))
     for key, value in data.items():
-        if key in STACKER_KEYS or not isinstance(value, list) or not value or not isinstance(value[0], dict):
+        if key in TRACKER_ALIGNMENT_KEYS or not isinstance(value, list) or not value or not isinstance(value[0], dict):
             continue
         for option in ("allowed_oems", "temporary_empty_result_default", "tracker_column_alignment"):
             assert option not in value[0], f"{key} unexpectedly has {option}"

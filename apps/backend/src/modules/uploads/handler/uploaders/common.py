@@ -76,6 +76,9 @@ class UploadCommonMixin:
                 paste_cfg["pastefileid"] = selected.get("pastefileid") or ""
             if "pastelineRange" in selected:
                 paste_cfg["pastelineRange"] = selected.get("pastelineRange") or {}
+            # OEM-specific tracker tab title (e.g. Millipore -> "Milipore ..." typo).
+            if "unit_tracker_tab" in selected:
+                paste_cfg["unit_tracker_tab"] = selected.get("unit_tracker_tab") or ""
             if oem_key == "Ultima":
                 paste_cfg["Ultimapastefileid"] = paste_cfg.get("pastefileid", "")
                 paste_cfg["UltimapastelineRange"] = paste_cfg.get("pastelineRange", {})

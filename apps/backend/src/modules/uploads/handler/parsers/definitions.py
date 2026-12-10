@@ -355,6 +355,11 @@ PARSER_DEFINITIONS: dict[str, CsvParserDefinition] = {
         test_type=TestTypes.Cycle_QC,
         **GENERAl_QC_DEFINITION,
     ),
+    "gripper_update_assembly_qc": CsvParserDefinition(
+        upload_config_key="gripper_update_assembly_qc",
+        test_type=TestTypes.Assembly_QC,
+        **GENERAl_QC_DEFINITION,
+    ),
 }
 
 

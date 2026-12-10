@@ -272,6 +272,17 @@ UPLOAD_HANDLER_CONFIGS = {
         tracker_data_start_row=3,
         summary_link_cell="B3",
     ),
+    "gripper_update_assembly_qc": UploadHandlerConfig(
+        uploader_key="spreadsheet",
+        upload_method="upload",
+        test_display_name="Gripper Assembly QC",
+        new_filename_template="{sn}-GripperQC-{timestamp}",
+        tracker_sheet_name_template="{oem} Gripper Unit Track - V1.6",
+        sheet_link_index=0,
+        sheet_link_mode="set",
+        tracker_data_start_row=4,
+        summary_link_cell="B4",
+    ),
 }
 
 UPLOAD_DATABASE_CONFIGS = {
@@ -365,6 +376,11 @@ UPLOAD_DATABASE_CONFIGS = {
         test_field="cycle_qc",
         upload_flag_field="cycle_qc",
     ),
+    "gripper_update_assembly_qc": UploadDatabaseConfig(
+        collection_workflow="qc",
+        test_field="assembly_qc",
+        upload_flag_field="assembly_qc",
+    ),
 }
 
 SERIAL_NUMBER_METADATA_KEYS = ("test_tag", "pipette", "test_device_id", "serial-number", "robot", "test_robot_id")
@@ -407,6 +423,8 @@ def get_test_type_from_name(test_name: str) -> str:
     ):
         return TestTypes.Cycle_QC.value
     if "flex-stacker-qc" in test_name_lower:
+        return TestTypes.Assembly_QC.value
+    if "gripper-assembly" in test_name_lower or "gripper_assembly" in test_name_lower:
         return TestTypes.Assembly_QC.value
     if "z-stage" in test_name_lower or "z stage" in test_name_lower:
         return TestTypes.ZStage_Test.value
@@ -516,6 +534,9 @@ def get_upload_config_key(model: str, test_type: str | TestTypes | None) -> str:
             return "stacker_update_assembly_qc"
         if normalized_test_type == TestTypes.Cycle_QC:
             return "stacker_update_cycle_qc"
+
+    if production == Productions.GRIPPER and normalized_test_type == TestTypes.Assembly_QC:
+        return "gripper_update_assembly_qc"
 
     raise ValueError(f"Upload config key not found: model={model}, test_type={test_type}")
 

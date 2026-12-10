@@ -2405,3 +2405,152 @@ stacker_update_cycle_qc:
           - {source: BS, destination: BW, header: "l-speed-50-current-0.4"}
           - {source: BT, destination: BX, header: "L_AXIS_CURRENT_SPEED-RESULT"}
           - {source: BU, destination: BY, header: "500x CYCLING"}
+
+gripper_update_assembly_qc:
+- ifupdate: true
+  spreadsheet_strategy: reuse_within_workflow
+  ifcopytemplate:
+    default: 1LH82dCtNWpYfItDntB5uVEnX_0wLkoQk3WDf9C238Rk
+  csv_target_sheet_name: CSV
+  result_cell: '!G4:G4'
+  total_result_cell: '!G4:G4'
+  Range:
+  - A-Z
+  ifcopydata:
+  - off/on: true
+    summary_source_sheet_name: Template
+    failures: '!H4:H4'
+    copyRange:
+    - '!B4:AQ4'
+  ifpaste:
+  - off/on: true
+    pastefileid: 1uUQz8RUBAB5GklEpdvsEFCFkCLqKTXN2HeNMjrFOVWc
+    pastelineRange:
+      star: M
+      end: BB
+    unit_tracker_tab: ''
+  # TODO(Andy): replace REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER with real Gripper
+  # assembly-QC Drive folder ids (unit-sheet archive + raw zip). Do NOT reuse
+  # gripper_update_diagnostic folders (those are robot leveling paths).
+  unit_tracker_sheet:
+    fumulu: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    1: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    2: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    3: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    4: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    5: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    6: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    7: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    8: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    9: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    10: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    11: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    12: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+  ifupdaterawdata:
+    fumulu: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    1: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    2: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    3: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    4: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    5: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    6: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    7: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    8: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    9: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    10: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    11: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    12: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+  # Gripper assembly QC supports Opentrons / Millipore / BD tracker tabs only.
+  # Unknown OEM text still defaults to Opentrons via get_oem_type_from_text.
+  allowed_oems:
+  - Opentrons
+  - Millipore
+  - BD
+  # Template Template!B4:AQ4 -> tracker M:BB. Leading A-L manual columns untouched.
+  # Trailing parallelism / 测试日期 / 入库 columns are not written.
+  tracker_column_alignment:
+    source_start: B
+    source_end: AQ
+    destination_start: M
+    destination_end: BB
+    columns:
+        - {source: B, destination: M, header: "Link"}
+        - {source: C, destination: N, header: "SN"}
+        - {source: D, destination: O, header: "OperatorName"}
+        - {source: E, destination: P, header: "Commit Hash"}
+        - {source: F, destination: Q, header: "Firmware Version"}
+        - {source: G, destination: R, header: "Test Results"}
+        - {source: H, destination: S, header: "Faliures"}
+        - {source: I, destination: T, header: "MOUNT"}
+        - {source: J, destination: U, header: "PROBE"}
+        - {source: K, destination: V, header: "WIDTH"}
+        - {source: L, destination: W, header: "FORCE"}
+        - {source: M, destination: X, header: "0.3-50"}
+        - {source: N, destination: Y, header: "0.4-50"}
+        - {source: O, destination: Z, header: "0.67-50"}
+        - {source: P, destination: AA, header: "No-Probe"}
+        - {source: Q, destination: AB, header: "Probe-Deck"}
+        - {source: R, destination: AC, header: "Probe-Difference", tracker_header: "Probe-Difference(>7)"}
+        - {source: S, destination: AD, header: "Results"}
+        - {source: T, destination: AE, header: "No-Probe"}
+        - {source: U, destination: AF, header: "Probe-Deck"}
+        - {source: V, destination: AG, header: "Probe-Difference", tracker_header: "Probe-Difference(>7)"}
+        - {source: W, destination: AH, header: "Results"}
+        - {source: X, destination: AI, header: "x", tracker_header: "x(<=2)"}
+        - {source: Y, destination: AJ, header: "z", tracker_header: "z(<=2)"}
+        - {source: Z, destination: AK, header: "Results"}
+        - {source: AA, destination: AL, header: "10N"}
+        - {source: AB, destination: AM, header: "15N"}
+        - {source: AC, destination: AN, header: "20N"}
+        - {source: AD, destination: AO, header: "Results"}
+        - {source: AE, destination: AP, header: "10N"}
+        - {source: AF, destination: AQ, header: "15N"}
+        - {source: AG, destination: AR, header: "20N"}
+        - {source: AH, destination: AS, header: "Results"}
+        # Template Width-62mm first header is "5N" (likely a typo); tracker uses "10N".
+        # Keep positional mapping so values still land under Width-62mm.
+        - {source: AI, destination: AT, header: "5N", tracker_header: "10N"}
+        - {source: AJ, destination: AU, header: "15N"}
+        - {source: AK, destination: AV, header: "20N"}
+        - {source: AL, destination: AW, header: "Results"}
+        - {source: AM, destination: AX, header: "5N", tracker_header: "5N(±40%)"}
+        - {source: AN, destination: AY, header: "10N", tracker_header: "10N(±20%)"}
+        - {source: AO, destination: AZ, header: "15N", tracker_header: "15N(±20%)"}
+        - {source: AP, destination: BA, header: "20N", tracker_header: "20N(±20%)"}
+        - {source: AQ, destination: BB, header: "Results"}
+  oem:
+    Opentrons:
+      copytemplate: 1LH82dCtNWpYfItDntB5uVEnX_0wLkoQk3WDf9C238Rk
+      result_cell: '!G4:G4'
+      total_result_cell: '!G4:G4'
+      failures: '!H4:H4'
+      copyRange:
+      - '!B4:AQ4'
+      pastefileid: 1uUQz8RUBAB5GklEpdvsEFCFkCLqKTXN2HeNMjrFOVWc
+      pastelineRange:
+        star: M
+        end: BB
+    Millipore:
+      copytemplate: 1LH82dCtNWpYfItDntB5uVEnX_0wLkoQk3WDf9C238Rk
+      result_cell: '!G4:G4'
+      total_result_cell: '!G4:G4'
+      failures: '!H4:H4'
+      copyRange:
+      - '!B4:AQ4'
+      pastefileid: 1uUQz8RUBAB5GklEpdvsEFCFkCLqKTXN2HeNMjrFOVWc
+      pastelineRange:
+        star: M
+        end: BB
+      # Tracker tab title misspells Millipore as "Milipore".
+      unit_tracker_tab: Milipore Gripper Unit Track - V1.6
+    BD:
+      copytemplate: 1LH82dCtNWpYfItDntB5uVEnX_0wLkoQk3WDf9C238Rk
+      result_cell: '!G4:G4'
+      total_result_cell: '!G4:G4'
+      failures: '!H4:H4'
+      copyRange:
+      - '!B4:AQ4'
+      pastefileid: 1uUQz8RUBAB5GklEpdvsEFCFkCLqKTXN2HeNMjrFOVWc
+      pastelineRange:
+        star: M
+        end: BB
