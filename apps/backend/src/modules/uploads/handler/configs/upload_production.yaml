@@ -2407,7 +2407,10 @@ stacker_update_cycle_qc:
           - {source: BU, destination: BY, header: "500x CYCLING"}
 
 gripper_update_assembly_qc:
-- ifupdate: true
+# Tracker rows 404+ are prefilled in A-L (checkboxes, FAIL, SZ, Todo);
+# only the pasted diagnostic block M:BB decides whether a row is blank.
+- last_row: M:BB
+  ifupdate: true
   spreadsheet_strategy: reuse_within_workflow
   ifcopytemplate:
     default: 1LH82dCtNWpYfItDntB5uVEnX_0wLkoQk3WDf9C238Rk
@@ -2429,37 +2432,35 @@ gripper_update_assembly_qc:
       star: M
       end: BB
     unit_tracker_tab: ''
-  # TODO(Andy): replace REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER with real Gripper
-  # assembly-QC Drive folder ids (unit-sheet archive + raw zip). Do NOT reuse
-  # gripper_update_diagnostic folders (those are robot leveling paths).
+  # Drive folders: unit-sheet archive (unit_tracker_sheet) and raw zip (ifupdaterawdata).
   unit_tracker_sheet:
-    fumulu: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    1: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    2: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    3: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    4: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    5: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    6: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    7: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    8: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    9: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    10: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    11: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    12: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    fumulu: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    1: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    2: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    3: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    4: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    5: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    6: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    7: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    8: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    9: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    10: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    11: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
+    12: 10KdhLViEGEFLMm3R81vKArNi4OWlHWjZ
   ifupdaterawdata:
-    fumulu: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    1: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    2: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    3: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    4: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    5: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    6: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    7: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    8: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    9: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    10: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    11: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
-    12: REPLACE_GRIPPER_ASSEMBLY_QC_FOLDER
+    fumulu: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    1: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    2: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    3: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    4: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    5: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    6: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    7: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    8: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    9: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    10: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    11: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
+    12: 13ci2hw9Pk_a-jwuYQi4h6yAxDr_cW3fm
   # Gripper assembly QC supports Opentrons / Millipore / BD tracker tabs only.
   # Unknown OEM text still defaults to Opentrons via get_oem_type_from_text.
   allowed_oems:

@@ -216,3 +216,18 @@ def test_apply_oem_config_does_not_mutate_shared_alignment(config_name):
         {"source": "B", "destination": "M", "header": "Link"}
     )
     assert len(raw["tracker_column_alignment"]["columns"]) == 42
+
+
+@pytest.mark.parametrize("environment", ["debug", "production"])
+def test_gripper_blank_row_check_uses_only_m_to_bb(environment):
+    from modules.uploads.handler.repositories.config_repository import ConfigRepository
+
+    repo = ConfigRepository.from_environment(environment)
+    gripper = repo.get_upload_config(GRIPPER_KEY)
+    assert gripper["last_row"] == "M:BB"
+    paste = gripper["ifpaste"][0]["pastelineRange"]
+    assert UploadCommonMixin.tracker_check_range(
+        gripper["last_row"], paste["star"], paste["end"]
+    ) == "M:BB"
+    # Other products keep the global F:I default.
+    assert repo.get_upload_config("stacker_update_assembly_qc")["last_row"] == repo.get_last_row_range()
