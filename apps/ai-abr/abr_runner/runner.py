@@ -117,8 +117,7 @@ def _cfg() -> dict:
 
 
 def _repo() -> Path:
-    raw = os.environ.get("ABR_REPO", "").strip()
-    return Path(raw) if raw else Path(__file__).resolve().parents[1]
+    return Path(os.environ.get("ABR_REPO", Path(__file__).resolve().parents[1]))
 
 
 def _ip(tags) -> str | None:
@@ -1067,11 +1066,6 @@ def execute(state_dir: Path, run_id: str) -> dict:
     env["ABR_RUN_ID"] = run_id
     env["ABR_RUN_DIR"] = str(run_dir)
     env["ABR_STATE_DIR"] = str(state_dir)
-    env.setdefault("ABR_REPO", str(_repo()))
-    workdir = str(Path(run["workdir"]).resolve()) if run.get("workdir") else str(_repo())
-    py_path = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
-    if workdir not in py_path:
-        env["PYTHONPATH"] = os.pathsep.join([workdir, *py_path])
     params = json.loads(run["params"] or "{}")
     for key, spec in (json.loads(run["params_schema"]).get("properties") or {}).items():
         if "env" in spec and key in params:
@@ -1409,8 +1403,7 @@ def serve(state_dir: Path, stop: threading.Event | None = None, poll_s: float | 
 
 
 def _state() -> Path:
-    raw = os.environ.get("ABR_STATE_DIR", "").strip()
-    return Path(raw) if raw else Path.home() / ".local/share/abr"
+    return Path(os.environ.get("ABR_STATE_DIR", Path.home() / ".local/share/abr"))
 
 
 def _since(text: str | None) -> str | None:

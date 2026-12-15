@@ -4,15 +4,9 @@ import json
 import requests
 from pathlib import Path
 
-from abr_runner.runner import _repo
 from logs.robot_logs import get_logs as get_robot_logs
 
-_DEFAULT_SANDBOX_DIR = Path(__file__).resolve().parent.parent / "sandbox"
-HOST_REPO_DIR = _DEFAULT_SANDBOX_DIR
-
-
-def _sandbox_dir() -> Path:
-    return HOST_REPO_DIR if HOST_REPO_DIR != _DEFAULT_SANDBOX_DIR else _repo() / "sandbox"
+HOST_REPO_DIR = Path(__file__).parent.parent / "sandbox"
 
 
 def _fetch_logs(robot_ip: str, latest: Path) -> None:
@@ -29,7 +23,7 @@ async def get_logs(robot_ip: str):
     """
     Get the logs from the robot.
     """
-    _fetch_logs(robot_ip, _sandbox_dir() / "logs" / "latest")
+    _fetch_logs(robot_ip, HOST_REPO_DIR / "logs" / "latest")
 
 
 def collect(robot_ip: str, root: Path, need_image: bool = False) -> None:
@@ -43,12 +37,10 @@ def collect(robot_ip: str, root: Path, need_image: bool = False) -> None:
         get_image(robot_ip, root)
 
 
-def get_image(robot_ip: str, root: Path | None = None):
+def get_image(robot_ip: str, root: Path = HOST_REPO_DIR):
     """
     Get the image from the robot.
     """
-    root = root or _sandbox_dir()
-    root.mkdir(parents=True, exist_ok=True)
     headers = {"opentrons-version": "*"}
     base = f"http://{robot_ip}:31950"
     run_id = requests.get(
@@ -68,12 +60,10 @@ def get_image(robot_ip: str, root: Path | None = None):
     dest.write_bytes(image.content)
     return image.content
 
-def get_protocol(robot_ip: str, root: Path | None = None):
+def get_protocol(robot_ip: str, root: Path = HOST_REPO_DIR):
     """
     Get the protocol from the robot.
     """
-    root = root or _sandbox_dir()
-    root.mkdir(parents=True, exist_ok=True)
     headers = {"opentrons-version": "*"}
     base = f"http://{robot_ip}:31950"
     run = requests.get(

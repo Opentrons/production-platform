@@ -13,16 +13,10 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from abr_runner.runner import _repo
 from agent import artifact_lock
 from logs import artifact_cache, log
 
-_DEFAULT_ROOT = Path(__file__).resolve().parent.parent / "sandbox" / "workspaces"
-ROOT = _DEFAULT_ROOT
-
-
-def workspaces_root() -> Path:
-    return ROOT if ROOT != _DEFAULT_ROOT else _repo() / "sandbox" / "workspaces"
+ROOT = Path(__file__).resolve().parent.parent / "sandbox" / "workspaces"
 
 
 def _collect(robot_ip: str, root: Path, need_image: bool) -> None:
@@ -33,7 +27,7 @@ def _collect(robot_ip: str, root: Path, need_image: bool) -> None:
 
 @asynccontextmanager
 async def workspace(robot_ip: str, *, need_image: bool = False):
-    root = workspaces_root() / uuid.uuid4().hex
+    root = ROOT / uuid.uuid4().hex
     root.mkdir(parents=True)
     try:
         await asyncio.to_thread(_collect, robot_ip, root, need_image)

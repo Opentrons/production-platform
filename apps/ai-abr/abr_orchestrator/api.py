@@ -58,22 +58,13 @@ def _require(user: User, roles: tuple[str, ...]) -> None:
 async def _lifespan(app: FastAPI):
     from abr_orchestrator import agents_catalog, robots_api, store
     from abr_orchestrator.agent import orchestrator
-    from agent import agent_runner
 
     _load_env()
     state = _state()
-    repo = _repo()
     abr_runner.init(state)
     store.open_store(state)
     store.expire_unrestorable(state)
-    for path in (
-        state / "scratch",
-        state / "runs",
-        repo / "sandbox" / "logs",
-        repo / "sandbox" / "summaries",
-        repo / "sandbox" / "workspaces",
-        repo / "sandbox" / "bin",
-    ):
+    for path in (state / "scratch", state / "runs", _repo() / "sandbox" / "logs"):
         path.mkdir(parents=True, exist_ok=True)
     app.state.model_error = None
     try:
@@ -102,8 +93,8 @@ async def _lifespan(app: FastAPI):
             daemon=True,
         )
         runner.start()
-    # Touch the builders once so a missing import fails at startup, not mid-chat.
-    del orchestrator, agents_catalog, agent_runner
+    # Touch the builder once so a missing import fails at startup, not mid-chat.
+    del orchestrator, agents_catalog
     # Same IPs as the fleet page. ABR_VIDEO_MONITOR=0 leaves the cameras alone.
     monitor_stop = None
     monitor = None

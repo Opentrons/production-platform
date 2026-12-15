@@ -56,13 +56,12 @@ async def propose(script_id: str, robot_ip: str, error: str, *, trigger: str | N
     """Run the driver agent on a copy of the code. Returns its explanation, the diff, and a fix_id
     when there is a change that compiles."""
     from agent import agent_runner, build_prompts
-    from agent.workspace import workspaces_root
+    from agent.workspace import ROOT
     from utils.checkpoint import load_checkpoint
 
     repo = _repo()
     before = _code(repo)
-    root = workspaces_root() / f"driver-{uuid.uuid4().hex}"
-    root.mkdir(parents=True, exist_ok=True)
+    root = ROOT / f"driver-{uuid.uuid4().hex}"
     try:
         for folder in CODE_DIRS:
             shutil.copytree(repo / folder, root / folder, ignore=shutil.ignore_patterns("__pycache__"))

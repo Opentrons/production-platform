@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import abr_runner
-from abr_runner.runner import _repo, _state
+from abr_runner.runner import _state
 
 _pending: dict[str, tuple] = {}
 runner_fn = None  # tests inject this; production calls the model
@@ -37,17 +37,7 @@ def _live(payload, user_id: str, role: str):
 
     cfg = load_config()
     configure_model(cfg)
-    state, repo = _state(), _repo()
-    abr_runner.init(state)
-    for path in (
-        state / "scratch",
-        state / "runs",
-        repo / "sandbox" / "logs",
-        repo / "sandbox" / "summaries",
-        repo / "sandbox" / "workspaces",
-        repo / "sandbox" / "bin",
-    ):
-        path.mkdir(parents=True, exist_ok=True)
+    abr_runner.init(_state())
     agent = orchestrator(user_id, role)
 
     async def _go():
