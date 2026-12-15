@@ -7,7 +7,14 @@ import yaml
 
 from modules.uploads.handler.drivers.csv_driver import CsvDriver
 from modules.uploads.handler.drivers.google_drive import GoogleDriveDriver
-from modules.uploads.handler.product_catalog import get_upload_handler_config
+from modules.uploads.handler.product_catalog import (
+    get_model_from_serial_number,
+    get_test_type_from_name,
+    get_upload_config_combine,
+    get_upload_config_key,
+    get_upload_handler_config,
+    is_combined_upload_config,
+)
 from modules.uploads.handler.uploaders.common import UploadCommonMixin
 
 
@@ -305,3 +312,59 @@ def test_vacuum_qc_upload_uses_controlbox_and_widened_summary_range(config_name:
     assert handler.tracker_sheet_name_template == "ControlBox"
     assert handler.tracker_data_start_row == 3
 
+
+
+@pytest.mark.parametrize("config_name", ["upload_debug.yaml", "upload_production.yaml"])
+def test_stacker_qc_upload_combined_config(config_name: str) -> None:
+    config = yaml.safe_load((UPLOAD_CONFIG_DIR / config_name).read_text(encoding="utf-8"))
+
+    for key, csv_sheet, result_cell, csv_range in (
+        ("stacker_update_assembly_qc", "Diagnostic Test Results", "!B7:B7", ["A-AWU"]),
+        ("stacker_update_cycle_qc", "Cycling Test Results", "!B8:B8", ["A-Z"]),
+    ):
+        entry = config[key][0]
+        copy_data = entry["ifcopydata"][0]
+        paste = entry["ifpaste"][0]
+
+        assert entry["spreadsheet_strategy"] == "reuse_within_workflow"
+        assert entry["csv_target_sheet_name"] == csv_sheet
+        assert entry["result_cell"] == result_cell
+        assert entry["total_result_cell"] == "!B5:B5"
+        assert entry["Range"] == csv_range
+        assert copy_data["summary_source_sheet_name"] == "Test Summary"
+        assert copy_data["copyRange"] == ["!C3:BU3"]
+        assert copy_data["failures"] == "!B6:B6"
+        assert paste["pastefileid"] == "1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c"
+        assert paste["pastelineRange"] == {"star": "F", "end": "BY"}
+        assert paste["unit_tracker_tab"] == ""
+
+        for oem_config in entry["oem"].values():
+            assert oem_config["copytemplate"] == "1IzrdRm3DwUKolJgd2w2rEmu4REDsfiUx8P3YRsRiYyY"
+            assert oem_config["result_cell"] == result_cell
+            assert oem_config["total_result_cell"] == "!B5:B5"
+            assert oem_config["failures"] == "!B6:B6"
+            assert oem_config["copyRange"] == ["!C3:BU3"]
+            assert oem_config["pastefileid"] == "1nHE9KfgEgzXlxr6AetJo8W3dDKHw2o-Ccm8WJaXtD1c"
+            assert oem_config["pastelineRange"] == {"star": "F", "end": "BY"}
+
+    assembly_handler = get_upload_handler_config("stacker_update_assembly_qc")
+    cycle_handler = get_upload_handler_config("stacker_update_cycle_qc")
+    assert assembly_handler.tracker_sheet_name_template == "{oem} Stacker Test Tracker v1.5"
+    assert cycle_handler.tracker_sheet_name_template == "{oem} Stacker Test Tracker v1.5"
+    assert assembly_handler.tracker_data_start_row == 3
+    assert assembly_handler.sheet_link_mode == "insert"
+    assert assembly_handler.sheet_link_index == 0
+    assert assembly_handler.summary_link_cell == "B3"
+    assert cycle_handler.summary_link_cell == "B3"
+
+    assert get_upload_config_combine("stacker_update_assembly_qc") == (
+        "stacker_update_assembly_qc",
+        "stacker_update_cycle_qc",
+    )
+    assert is_combined_upload_config("stacker_update_assembly_qc")
+    assert is_combined_upload_config("stacker_update_cycle_qc")
+    assert get_upload_config_key("Stacker", "assembly_qc") == "stacker_update_assembly_qc"
+    assert get_upload_config_key("Stacker", "cycle_qc") == "stacker_update_cycle_qc"
+    assert get_model_from_serial_number("FSTA1020260120001") == "Stacker"
+    assert get_test_type_from_name("flex-stacker-qc") == "assembly_qc"
+    assert get_test_type_from_name("flex-stacker-cycle-qc") == "cycle_qc"

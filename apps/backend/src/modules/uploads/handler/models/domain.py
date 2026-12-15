@@ -15,6 +15,7 @@ class Productions(Enum):
     P1KH = "P1KH"
     GRIPPER = "Gripper"
     VACUUM = "Vacuum"
+    STACKER = "Stacker"
 
     @classmethod
     def from_string(cls, value: str) -> Optional["Productions"]:
@@ -59,6 +60,7 @@ class TestTypes(Enum):
     Gantry_Stress = "gantry_stress_test"
     Leveling_Test = "leveling_test"
     Vacuum_QC = "vacuum_qc"
+    Cycle_QC = "cycle_qc"
 
     @classmethod
     def from_string(cls, value: str) -> Optional["TestTypes"]:

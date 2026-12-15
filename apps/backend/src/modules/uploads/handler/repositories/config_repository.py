@@ -58,7 +58,10 @@ class ConfigRepository:
         if not isinstance(value[0], dict):
             raise ValueError(f"Upload config '{key}' first item must be a dict")
         config = deepcopy(value[0])
-        config["last_row"] = self.get_last_row_range()
+        # A section may pin its own blank-row check range (e.g. gripper
+        # assembly QC uses M:BB); otherwise fall back to the global last_row.
+        if not str(config.get("last_row") or "").strip():
+            config["last_row"] = self.get_last_row_range()
         config["parallelism_spreadsheet_id"] = self.get_parallelism_spreadsheet_id()
         return config
 

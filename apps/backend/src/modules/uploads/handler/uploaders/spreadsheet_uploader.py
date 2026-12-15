@@ -41,6 +41,12 @@ class SpreadsheetUploader(ProductUploaderBase):
         model = file_desc.get("model")
         device_sn = file_desc.get("sn")
         oem_type = file_desc.get("oem") or self.normalize_oem_type(file_desc)
+        oem_error = self.check_allowed_oem(yaml_cfg, oem_type)
+        if oem_error:
+            logger.error(oem_error)
+            return UploadResult.base(sn=device_sn, model=model, production_type=oem_type).set_error(
+                oem_error
+            ).to_dict()
         yaml_cfg = self.apply_oem_config(yaml_cfg, oem_type)
         timestamp = self.current_timestamp(handler_config.timestamp_format)
         collection = get_upload_collection_name_from_config_key(model, config_key)

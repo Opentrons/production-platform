@@ -23,6 +23,7 @@ SERIAL_NUMBER_MODEL_MAPPING = {
     "ZS": Productions.ROBOT,
     "GRPV": Productions.GRIPPER,
     "VM": Productions.VACUUM,
+    "FSTA": Productions.STACKER,
 }
 
 PIPETTE_1CH_MODELS = {
@@ -107,6 +108,10 @@ UPLOAD_PRODUCT_PROFILES = {
         uploader_key="spreadsheet",
         collection_prefix="vacuum",
     ),
+    Productions.STACKER: UploadProductProfile(
+        uploader_key="spreadsheet",
+        collection_prefix="stacker",
+    ),
 }
 
 # 每个 tuple 表示一组需要落到同一个 Google Sheet / upload session 的配置 key。
@@ -122,6 +127,7 @@ UPLOAD_CONFIG_COMBINES: list[tuple[str, ...]] = [
         "robot_update_leveling",
         "robot_update_z_stage",
     ),
+    ("stacker_update_assembly_qc", "stacker_update_cycle_qc"),
 ]
 
 # the key name must be same as the configs/yaml keys
@@ -244,6 +250,39 @@ UPLOAD_HANDLER_CONFIGS = {
         sheet_link_mode="set",
         tracker_data_start_row=3,
     ),
+    "stacker_update_assembly_qc": UploadHandlerConfig(
+        uploader_key="spreadsheet",
+        upload_method="upload",
+        test_display_name="Stacker Assembly QC",
+        new_filename_template="{sn}-StackerQC-{timestamp}",
+        tracker_sheet_name_template="{oem} Stacker Test Tracker v1.5",
+        sheet_link_index=0,
+        sheet_link_mode="insert",
+        tracker_data_start_row=3,
+        summary_link_cell="B3",
+    ),
+    "stacker_update_cycle_qc": UploadHandlerConfig(
+        uploader_key="spreadsheet",
+        upload_method="upload",
+        test_display_name="Stacker Cycle QC",
+        new_filename_template="{sn}-StackerQC-{timestamp}",
+        tracker_sheet_name_template="{oem} Stacker Test Tracker v1.5",
+        sheet_link_index=0,
+        sheet_link_mode="insert",
+        tracker_data_start_row=3,
+        summary_link_cell="B3",
+    ),
+    "gripper_update_assembly_qc": UploadHandlerConfig(
+        uploader_key="spreadsheet",
+        upload_method="upload",
+        test_display_name="Gripper Assembly QC",
+        new_filename_template="{sn}-GripperQC-{timestamp}",
+        tracker_sheet_name_template="{oem} Gripper Unit Track - V1.6",
+        sheet_link_index=0,
+        sheet_link_mode="set",
+        tracker_data_start_row=4,
+        summary_link_cell="B4",
+    ),
 }
 
 UPLOAD_DATABASE_CONFIGS = {
@@ -327,6 +366,21 @@ UPLOAD_DATABASE_CONFIGS = {
         test_field="qc",
         upload_flag_field="vacuum_qc",
     ),
+    "stacker_update_assembly_qc": UploadDatabaseConfig(
+        collection_workflow="qc",
+        test_field="assembly_qc",
+        upload_flag_field="assembly_qc",
+    ),
+    "stacker_update_cycle_qc": UploadDatabaseConfig(
+        collection_workflow="qc",
+        test_field="cycle_qc",
+        upload_flag_field="cycle_qc",
+    ),
+    "gripper_update_assembly_qc": UploadDatabaseConfig(
+        collection_workflow="qc",
+        test_field="assembly_qc",
+        upload_flag_field="assembly_qc",
+    ),
 }
 
 SERIAL_NUMBER_METADATA_KEYS = ("test_tag", "pipette", "test_device_id", "serial-number", "robot", "test_robot_id")
@@ -364,6 +418,14 @@ def get_test_type_from_name(test_name: str) -> str:
         return TestTypes.Speed_Current_Test.value
     if "vacuum-module-qc" in test_name_lower or "vacuum module qc" in test_name_lower:
         return TestTypes.Vacuum_QC.value
+    if "flex-stacker-cycle-qc" in test_name_lower or (
+        "stacker" in test_name_lower and "cycle" in test_name_lower
+    ):
+        return TestTypes.Cycle_QC.value
+    if "flex-stacker-qc" in test_name_lower:
+        return TestTypes.Assembly_QC.value
+    if "gripper-assembly" in test_name_lower or "gripper_assembly" in test_name_lower:
+        return TestTypes.Assembly_QC.value
     if "z-stage" in test_name_lower or "z stage" in test_name_lower:
         return TestTypes.ZStage_Test.value
     if "robot-assembly" in test_name_lower:
@@ -466,6 +528,15 @@ def get_upload_config_key(model: str, test_type: str | TestTypes | None) -> str:
 
     if production == Productions.VACUUM and normalized_test_type == TestTypes.Vacuum_QC:
         return "vacuum_update_qc"
+
+    if production == Productions.STACKER:
+        if normalized_test_type == TestTypes.Assembly_QC:
+            return "stacker_update_assembly_qc"
+        if normalized_test_type == TestTypes.Cycle_QC:
+            return "stacker_update_cycle_qc"
+
+    if production == Productions.GRIPPER and normalized_test_type == TestTypes.Assembly_QC:
+        return "gripper_update_assembly_qc"
 
     raise ValueError(f"Upload config key not found: model={model}, test_type={test_type}")
 
