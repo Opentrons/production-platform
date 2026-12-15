@@ -22,7 +22,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { DriverBadge } from "../components/DriverBadge";
-import { FeatureHelp } from "../components/FeatureHelp";
 import { OddCard } from "../components/OddCard";
 import { ProtocolDownload } from "../components/ProtocolDownload";
 import { RobotLive } from "../components/RobotLive";
@@ -48,7 +47,6 @@ export function RobotPage() {
   const { pins, toggle } = usePins("robot");
   const name = robotName(robot);
   const data = detail.data;
-  const driver = entry || data;
   const runs = (entry?.protocol_runs || [])
     .filter((run) => run.id)
     .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
@@ -79,9 +77,9 @@ export function RobotPage() {
             <div className="mt-1 flex flex-wrap items-center gap-2 text-muted-foreground">
               <StyledText desktopStyle="bodyDefaultRegular">{[data.model, data.ip, !data.reachable && t("fleet.notReachable")].filter(Boolean).join(" · ")}</StyledText>
               <DriverBadge
-                status={driver?.active_driver?.status || driver?.last_finished?.status}
-                runId={driver?.active_driver?.run_id || driver?.last_finished?.run_id}
-                started={driver?.active_driver?.started_at}
+                status={data.active_driver?.status || data.last_finished?.status}
+                runId={data.active_driver?.run_id || data.last_finished?.run_id}
+                started={data.active_driver?.started_at}
               />
             </div>
           )}
@@ -114,6 +112,7 @@ export function RobotPage() {
                   key={chat.id}
                   to="/chat/$conversationId"
                   params={{ conversationId: chat.id }}
+                  search={{ draft: "" }}
                   className="flex items-center justify-between gap-3 rounded-lg px-3 py-2.5 hover:bg-accent"
                 >
                   <span className="truncate font-medium">{chat.title || t("shell.untitled")}</span>
@@ -164,12 +163,12 @@ function DriverControls({ robot }: { robot: Robot }) {
   const canStart = role === "developer" || role === "operator" || role === "admin";
   const canStop = role === "operator" || role === "admin";
   const [mode, setMode] = useState<DriverMode>("24/7");
-  const startable = canStart && robot.drivers.length > 0 && !robot.active_driver;
+  const startable = canStart && robot.drivers.length > 0;
   const stoppable = canStop && !!robot.active_driver;
   if (!startable && !stoppable) return null;
 
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-2">
+    <div className="mt-4 flex flex-wrap gap-2">
       {startable && (
         <Select value={mode} onValueChange={(value) => setMode(value as DriverMode)}>
           <SelectTrigger className="w-56 bg-card" aria-label={t("fleet.schedule")}>
@@ -182,26 +181,22 @@ function DriverControls({ robot }: { robot: Robot }) {
         </Select>
       )}
       {startable &&
-        robot.drivers.map((script) => {
-          const name = robot.driver_names?.[script] ?? robotName(script);
-          return (
-            <PrimaryButton
-              key={script}
-              onClick={() =>
-                void api.start(script, mode).then(() => {
-                  toast(t("fleet.started", { name, mode }));
-                  void client.invalidateQueries({ queryKey: ["fleet"] });
-                }).catch((error: Error) => toast.error(t("fleet.couldNotStart", { name, message: error.message })))
-              }
-            >
-              {t("fleet.start", { name })}
-            </PrimaryButton>
-          );
-        })}
+        robot.drivers.map((script) => (
+          <PrimaryButton
+            key={script}
+            onClick={() =>
+              void api.start(script, mode).then(() => {
+                toast(t("fleet.started", { name: robotName(script), mode }));
+                void client.invalidateQueries({ queryKey: ["fleet"] });
+              }).catch((error: Error) => toast.error(t("fleet.couldNotStart", { name: robotName(script), message: error.message })))
+            }
+          >
+            {t("fleet.start", { name: robotName(script) })}
+          </PrimaryButton>
+        ))}
       {stoppable && (
         <StopDriver runId={robot.active_driver!.run_id} label={robotName(robot.robot)} onStopped={() => void client.invalidateQueries({ queryKey: ["fleet"] })} />
       )}
-      <FeatureHelp topic="driver" />
     </div>
   );
 }
@@ -255,10 +250,7 @@ function Notes({ robot, notes }: { robot: string; notes: Note[] }) {
 
   return (
     <aside aria-labelledby="notes-title" className="rounded-xl border bg-card p-4">
-      <div className="flex items-center gap-1">
-        <StyledText id="notes-title" desktopStyle="bodyLargeSemiBold" as="h2">{t("robots.notes")}</StyledText>
-        <FeatureHelp topic="notes" />
-      </div>
+      <StyledText id="notes-title" desktopStyle="bodyLargeSemiBold" as="h2">{t("robots.notes")}</StyledText>
       <StyledText desktopStyle="captionRegular" className="mt-1 text-muted-foreground">{t("robots.notesHelp")}</StyledText>
       <form
         className="mt-3 grid gap-2"

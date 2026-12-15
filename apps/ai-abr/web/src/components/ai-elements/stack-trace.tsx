@@ -471,7 +471,7 @@ export const StackTraceFrames = memo(
     showInternalFrames = true,
     ...props
   }: StackTraceFramesProps) => {
-    const { trace, raw, onFilePathClick } = useStackTrace();
+    const { trace, onFilePathClick } = useStackTrace();
     const { t } = useTranslation();
 
     const framesToShow = showInternalFrames
@@ -512,11 +512,7 @@ export const StackTraceFrames = memo(
           </div>
         ))}
         {framesToShow.length === 0 && (
-          raw.trim() ? (
-            <pre className="whitespace-pre-wrap break-words text-xs text-foreground/90">{raw}</pre>
-          ) : (
-            <div className="text-muted-foreground text-xs">{t("common.noStackFrames")}</div>
-          )
+          <div className="text-muted-foreground text-xs">{t("common.noStackFrames")}</div>
         )}
       </div>
     );

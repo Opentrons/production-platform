@@ -76,14 +76,6 @@ _STATIC = (
         "trigger": "orchestrator chat; applied only after approval",
     },
     {
-        "name": "custom_driver",
-        "display": "Custom driver agent",
-        "purpose": "Builds a custom soak driver from a request, after GPT 6 Luna turns it into a brief",
-        "availability": "enabled",
-        "reason": None,
-        "trigger": "orchestrator chat",
-    },
-    {
         "name": "general",
         "display": "General agent",
         "purpose": "Manual touchscreen commands",
@@ -119,17 +111,13 @@ def _orchestrator_model() -> str:
         return "unconfigured"
 
 
-# Agents that pin their own model rather than the shared sub-agent one.
-_PINNED = {"release_change": "gpt-6.1-sol", "custom_driver": "gpt-6.1-terra"}
-
-
-def _pinned_model(name: str) -> str:
+def _release_change_model() -> str:
     try:
         from agent import agent_model
 
-        return agent_model.on_host(_PINNED[name])
+        return agent_model.release_change_model()
     except Exception:
-        return "openai." + _PINNED[name]
+        return "openai.gpt-6.1-sol"
 
 
 def _alive(pid) -> bool:
@@ -246,8 +234,8 @@ def catalog(state_dir: Path) -> dict:
         model_id = (
             orchestrator_model
             if name == "orchestrator"
-            else _pinned_model(name)
-            if name in _PINNED
+            else _release_change_model()
+            if name == "release_change"
             else model
         )
         agents.append(

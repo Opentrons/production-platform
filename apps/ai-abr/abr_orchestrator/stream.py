@@ -56,8 +56,6 @@ def plain_error(exc: BaseException) -> str:
         return "The assistant reached its turn limit."
     if isinstance(exc, TimeoutError):
         return "The request timed out."
-    if getattr(exc, "status_code", None) == 400:
-        return "The model rejected the request, most likely because the message is too long. Shorten it and send it again."
     line = (str(exc).splitlines() or [""])[0]
     if not line or line.startswith("Traceback") or line.startswith('File "'):
         return "The assistant hit an internal error."
@@ -108,14 +106,12 @@ def approval_call(item) -> tuple[str, str, dict]:
 
 
 def approval_response_in(message: dict) -> dict | None:
-    """Prefer a tool part's approval.id; otherwise a message approval field.
-    A message can carry earlier decisions too (their tools already ran), so the part still in
-    approval-responded is the one just decided."""
+    """Prefer a tool part's approval.id; otherwise a message approval field."""
     if not isinstance(message, dict):
         return None
-    parts = [part for part in message.get("parts") or message.get("content") or [] if isinstance(part, dict)]
-    parts.sort(key=lambda part: part.get("state") != "approval-responded")
-    for part in parts:
+    for part in message.get("parts") or message.get("content") or []:
+        if not isinstance(part, dict):
+            continue
         approval = part.get("approval")
         if isinstance(approval, dict) and "id" in approval and "approved" in approval:
             return {"approvalId": approval["id"], "approved": bool(approval["approved"])}
@@ -356,22 +352,10 @@ def _start_invocation(user):
     return start_invocation("orchestrator", f"user:{user.id}")
 
 
-async def _drop_unanswered(session) -> None:
-    """The SDK saves a turn's input (snapshot, then user message) before calling the model, so a
-    failed call leaves it at the session's end and every later turn resends it. A reply never ends
-    in a user or developer item, so those at the end were never answered."""
-    try:
-        while (tail := await session.get_items(limit=1)) and tail[0].get("role") in ("user", "developer"):
-            await session.pop_item()
-    except Exception:
-        logger.warning("could not drop the unanswered input")
-
-
 async def _resume_approval(run_input, agent, user, state_dir, conv_id: str):
-    """Return (model_input, denied call ids, the decided call) when run_input is an approval decision.
-    The resumed run's items for that call carry no name or arguments, so the call comes from the approval row."""
+    """Return (model_input, denied call ids) when run_input is an approval decision."""
     if not (isinstance(run_input, tuple) and len(run_input) == 2 and run_input[0] == "approval"):
-        return run_input, set(), None
+        return run_input, set()
     from agents.run_state import RunState
 
     from abr_orchestrator import store
@@ -395,8 +379,8 @@ async def _resume_approval(run_input, agent, user, state_dir, conv_id: str):
     approved = bool(decision.get("approved"))
     (run_state.approve if approved else run_state.reject)(item)
     store.decide(state_dir, decision["approvalId"], user, approved)
-    call = {"call_id": wanted or _call_id(item), "tool_name": row.get("tool_name"), "arguments": row.get("input")}
-    return run_state, set() if approved else {call["call_id"]}, call
+    denied = set() if approved else {wanted or _call_id(item)}
+    return run_state, denied
 
 
 async def stream_turn(conv, user, run_input, request, state: TurnState, denied_call_ids=None, title_from=None, lead_parts=()):
@@ -406,7 +390,7 @@ async def stream_turn(conv, user, run_input, request, state: TurnState, denied_c
     from agents.sandbox import SandboxRunConfig
 
     from abr_orchestrator import store
-    from abr_orchestrator.agent import driver_builder, orchestrator, with_snapshot
+    from abr_orchestrator.agent import orchestrator, with_snapshot
     from abr_orchestrator.context_meter import ContextMeter
     from abr_orchestrator.sandbox import client as sandbox_client
 
@@ -417,7 +401,6 @@ async def stream_turn(conv, user, run_input, request, state: TurnState, denied_c
     call_of_item: dict = {}
     inputs_sent: set[str] = set()
     pump = None
-    session = None
     denied = set(denied_call_ids or ())
     began = time.monotonic()
     namer = None
@@ -446,13 +429,8 @@ async def stream_turn(conv, user, run_input, request, state: TurnState, denied_c
             for part in lead_parts:
                 yield emit(part)
             ctx = _context(user, conv_id)
-            if isinstance(run_input, tuple):
-                ctx.answers = run_input[1].get("answers")
-            build = driver_builder if isinstance(conv, dict) and conv.get("agent") == "custom_driver" else orchestrator
-            agent = build(user.id, user.role)
-            run_input, extra_denied, decided = await _resume_approval(run_input, agent, user, state_dir, conv_id)
-            for part in _tool_input_part(decided, inputs_sent):
-                yield emit(part)
+            agent = orchestrator(user.id, user.role)
+            run_input, extra_denied = await _resume_approval(run_input, agent, user, state_dir, conv_id)
             denied.update(extra_denied)
             for call_id in denied:
                 if call_id:
@@ -525,8 +503,6 @@ async def stream_turn(conv, user, run_input, request, state: TurnState, denied_c
         except MaxTurnsExceeded:
             yield emit({"type": "data-turn-limit", "data": {"maxTurns": max_turns}})
         except Exception as exc:
-            if session is not None:
-                await _drop_unanswered(session)
             yield emit({"type": "error", "errorText": plain_error(exc)})
     finally:
         if pump is not None:
@@ -635,28 +611,15 @@ class LiveTurn:
 _live: dict[str, LiveTurn] = {}  # conversation id -> the turn streaming in it
 
 
-async def _busy_frames():
-    yield sse({"type": "start", "messageId": f"msg_{uuid.uuid4().hex}"})
-    yield sse({"type": "error", "errorText": "The assistant is still answering in this chat. Wait for it to finish, or stop it, then send again."})
-    yield sse({"type": "finish"})
-    yield "data: [DONE]\n\n"
-
-
 def start_turn(conv, user, run_input, title_from=None, lead_parts=()) -> LiveTurn:
-    """Run a chat turn in the background, so it outlives the page that started it.
-    While a turn is streaming in the chat, another is refused and the first carries on."""
+    """Run a chat turn in the background, so it outlives the page that started it."""
     conv_id = conv["id"] if isinstance(conv, dict) else conv.id
     turn = LiveTurn()
-    # ponytail: per-process dict, so two server processes sharing a database could still race.
-    if conv_id in _live:
-        frames = _busy_frames()
-    else:
-        _live[conv_id] = turn
-        frames = stream_turn_safe(conv, user, run_input, turn.stop, title_from=title_from, lead_parts=lead_parts)
+    _live[conv_id] = turn
 
     async def run():
         try:
-            async for frame in frames:
+            async for frame in stream_turn_safe(conv, user, run_input, turn.stop, title_from=title_from, lead_parts=lead_parts):
                 turn.frames.append(frame)
                 turn.changed.set()
         finally:
