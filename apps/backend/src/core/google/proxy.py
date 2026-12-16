@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,9 @@ def load_skill_config_module():
 
 
 def get_proxy_url() -> str | None:
+    configured_proxy = os.getenv("PRODUCTION_PLATFORM_GOOGLE_PROXY", "").strip()
+    if configured_proxy:
+        return configured_proxy
     module = load_skill_config_module()
     config_path = GHELPER_DIR / "skill_config.json"
     if module is None or not hasattr(module, "get_proxy_url"):

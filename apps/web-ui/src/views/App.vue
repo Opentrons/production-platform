@@ -1,6 +1,6 @@
 <template>
   <el-config-provider :locale="elementLocale">
-    <router-view v-if="$route.meta.standalone" />
+    <router-view v-if="$route.meta.standalone" :key="String($route.name) + String($route.query.test_type || '')" />
     <MainLayout v-else />
   </el-config-provider>
 </template>

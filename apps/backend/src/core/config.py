@@ -217,6 +217,10 @@ ROBOT_LOG_DOWNLOAD_DIR = os.getenv(
     "PRODUCTION_PLATFORM_ROBOT_LOG_DOWNLOAD_DIR",
     os.path.join(DOWNLOAD_DIR, "robot_logs"),
 )
+LIFETIME_TEST_DATA_DIR = os.getenv(
+    "PRODUCTION_PLATFORM_LIFETIME_TEST_DATA_DIR",
+    os.path.join(DATA_DIR, "LifetimeTestData"),
+)
 
 if IS_DEV_ENV:
     GOOGLE_AUTH_DIR = API_ROOT / "auth-files"
@@ -230,6 +234,11 @@ else:
 
 ROBOT_KEY_PATH = os.getenv("PRODUCTION_PLATFORM_ROBOT_KEY_PATH", ROBOT_KEY_PATH)
 ROBOT_TESTING_DATA_DIR = os.getenv("PRODUCTION_PLATFORM_ROBOT_TESTING_DATA_DIR", "/data/testing_data")
+GOOGLE_GRIPPER_PMI_SPREADSHEET_ID = os.getenv(
+    "PRODUCTION_PLATFORM_GRIPPER_PMI_SPREADSHEET_ID",
+    "1WML9W5WcihYv90N-KRRf9SQijPHiHSVR6vAoe2qlqLU",
+).strip()
+LIFETIME_GOOGLE_PROXY_CONFIG = os.getenv('PRODUCTION_PLATFORM_LIFETIME_GOOGLE_PROXY_CONFIG', '').strip()
 SLACK_CONFIG_PATH = os.getenv(
     "PRODUCTION_PLATFORM_SLACK_CONFIG_PATH",
     os.path.join(GOOGLE_AUTH_DIR, "slack.yaml"),
@@ -632,6 +641,7 @@ def ensure_directories():
     os.makedirs(DOWNLOAD_DIR, exist_ok=True)
     os.makedirs(FILE_RESOURCE_DIR, exist_ok=True)
     os.makedirs(ROBOT_LOG_DOWNLOAD_DIR, exist_ok=True)
+    os.makedirs(LIFETIME_TEST_DATA_DIR, exist_ok=True)
     os.makedirs(CONFIG_DIR, exist_ok=True)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if IS_DEV_ENV:

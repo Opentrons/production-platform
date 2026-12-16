@@ -9,10 +9,15 @@ from modules.protocol_monitor.routes import router as protocol_monitor_router
 from modules.test_failures.routes import router as test_failures_router
 
 from api.routers import (
+    aging_ot3,
+    aging_overview,
+    aging_workspace,
+    ot3_pmi,
     data,
     defect_search,
     file_transfer,
     integrations,
+    gripper_pmi_lifetime,
     information,
     pip_settings,
     products,
@@ -61,6 +66,11 @@ protected_router.include_router(system_images.router)
 protected_router.include_router(robot_logs.router)
 protected_router.include_router(robot_control.router)
 protected_router.include_router(robot_files.router)
+protected_router.include_router(gripper_pmi_lifetime.router)
+protected_router.include_router(aging_ot3.router)
+protected_router.include_router(aging_overview.router)
+protected_router.include_router(ot3_pmi.router)
+protected_router.include_router(aging_workspace.router)
 protected_router.include_router(robot_protocols.router)
 protected_router.include_router(supplies.router)
 protected_router.include_router(versions.router)
