@@ -13,7 +13,7 @@ _SERIAL_KEYS = ("robot_serial", "serialNumber", "serial_number")
 _NAME_KEYS = ("name", "robot_name")
 
 
-def _valid_serial(value: Any) -> str | None:
+def normalize_serial(value: Any) -> str | None:
     if not isinstance(value, (str, int)):
         return None
     normalized = str(value).replace("\x00", "").strip()
@@ -28,7 +28,7 @@ def resolve_robot_serial(*payloads: Mapping[str, Any] | None) -> str | None:
         if not payload:
             continue
         for key in _SERIAL_KEYS:
-            serial = _valid_serial(payload.get(key))
+            serial = normalize_serial(payload.get(key))
             if serial:
                 return serial
 
@@ -38,7 +38,7 @@ def resolve_robot_serial(*payloads: Mapping[str, Any] | None) -> str | None:
         if not payload:
             continue
         for key in _NAME_KEYS:
-            name = _valid_serial(payload.get(key))
+            name = normalize_serial(payload.get(key))
             if name and any(pattern.fullmatch(name) for pattern in _ROBOT_NAME_SERIAL_PATTERNS):
                 return name
     return None

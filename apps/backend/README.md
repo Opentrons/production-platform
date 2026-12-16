@@ -26,6 +26,19 @@ Production data stays in its existing databases; no records are copied to develo
 
 See [Platform authentication](docs/platform-authentication.md) for first-user and HTTPS deployment instructions.
 
+### Test Versions
+
+- Duro Version 子组件默认参与对比。勾选状态、App / 固件 / CommitHash ID 编辑值保存到 MongoDB `DuroVersionSettings`，按产品、版本父项和子组件分别保存；开发环境使用 `ProductionsMessage_dev`。MongoDB 不可用时接口返回 503，不将设置保存到本地缓存。
+- `GET /api/test-versions/duro` 将设置应用到 Duro 目录副本；原始 Duro / SQLite 缓存不会被编辑。`PATCH /api/test-versions/duro/component-settings` 接收 `product_id`、`parent_id`、`component_id` 和待修改字段；`reset_versions: true` 恢复 Duro 当前值并保留勾选状态。
+- 编辑后与 Duro 原值不一致的组件显示 `Updated`，悬停查看原值。版本对比使用已勾选组件的有效版本；取消勾选的测试项不参与对比，全部取消时状态为 `N/A`。
+- Compare Setting 支持混选已勾选的 Duro 子项和手动输入的测试字段。规则按添加顺序保存 `duro_component_ids` 和对应的 `test_names`。手动字段以 `manual:` 加字段名作为标识，显示序号不参与存储。新增 Version 合并当前产品和版本组的有效规则，按标识去重。手动字段仅在同组内唯一匹配到 Duro 小节时使用该参考版本，否则显示 `TODO`。
+- `POST /api/robots/version-records` 要求非空 `queried_by`（最多 120 字符），每个测试保存签名，并在条码记录保存最后查询人。新增 Version 支持选择在线设备或手动输入 IPv4 地址，根据 Duro 产品和版本父项自动识别采集类型。
+- 版本采集和 `GET /api/robots/{ip}/versions/current` 默认使用 Flex HTTP。服务不可用或繁忙时返回 502 和 `detail.code=robot_http_unavailable`，用户确认后前端带 `use_ssh=true` 重试一次。SSH 从设备文件读取 API、测试版本和 Robot 条码，通过 CAN 读取固件并根据挂载位置、型号和序列号还原配件条码。未读到目标固件时不保存。CAN 不包含 rear_panel，该项显示 `N/A`。
+- `1. Z STAGE SUBASSEMBLY TEST` 采集成功后始终返回 `requires_barcode=true` 和 `barcode_reason=z_stage`，由操作员输入被测 Robot 的条码后保存。HTTP 和 SSH 查询均适用。
+- 若设备未返回产品条码，接口返回 `requires_barcode` 和一次性 `capture_id`，暂不写入历史。前端通过 `POST /api/robots/version-records/barcode` 提交 `capture_id` 和 `barcode`，复用原采集结果，标记 `barcode_source=manual`。待补录结果保留在当前服务进程内，最长 10 分钟、最多 256 条。重启、过期或被淘汰后须重新查询。
+- 新增 Version 将 `duro_product_id`、`duro_parent_id` 成对保存在各测试项中。对比时在对应产品和父项下按测试小节名称匹配，使用同一小节的有效 API、固件和 Commit ID。缺失字段不从其他小节补齐。历史记录缺少产品和父项时，仅在同类型、同测试名的规则指向唯一产品和父项时使用参考值。
+- Test Version 的 CSV 导出包含当前筛选列表、每行选中的测试及最后查询人。列表会读取全部分页；CSV 使用 UTF-8 BOM，处理引号、换行和公式字符。
+
 缺陷分析助手新增“测试失败数据”：读取服务器 QC 失败 JSON/LOG/encoder CSV，保存共享返修确认与历史。配置、报告判定规则和 API 见 [测试失败数据](../../docs/test-failure-data.md)。
 
 ### OT3 系统镜像安装

@@ -19,6 +19,7 @@ from api.models import (
     RobotSshCommandExecuteRequest,
     RobotSshCommandUpdateRequest,
     RobotSshKeyInstallRequest,
+    RobotVersionBarcodeRequest,
     RobotVersionCaptureRequest,
     RobotVersionComparisonRuleRequest,
     RobotsScanResponse,
@@ -111,13 +112,16 @@ async def list_robot_version_products():
 
 
 @router.get("/robots/{ip}/versions/current")
-async def get_current_robot_versions(ip: str, port: int = setting.ROBOT_HEALTH_PORT):
+async def get_current_robot_versions(ip: str, port: int = setting.ROBOT_HEALTH_PORT, use_ssh: bool = False):
     try:
         return await run_in_threadpool(
             version_record_service.get_current_robot_versions,
             ip,
             port,
+            use_ssh=use_ssh,
         )
+    except version_record_service.VersionHttpUnavailable as exc:
+        raise HTTPException(status_code=502, detail={"code": "robot_http_unavailable", "message": str(exc)}) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=502,
@@ -130,11 +134,18 @@ async def capture_robot_version(request: RobotVersionCaptureRequest):
     try:
         return await run_in_threadpool(
             version_record_service.capture_version,
-            ip=request.ip,
+            ip=str(request.ip),
             port=request.port,
+            use_ssh=request.use_ssh,
             product_type=request.product_type,
             test_name=request.test_name,
+            queried_by=request.queried_by,
+            duro_product_id=request.duro_product_id,
+            duro_parent_id=request.duro_parent_id,
+            duro_component_id=request.duro_component_id,
         )
+    except version_record_service.VersionHttpUnavailable as exc:
+        raise HTTPException(status_code=502, detail={"code": "robot_http_unavailable", "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
     except RuntimeError as exc:
@@ -145,6 +156,20 @@ async def capture_robot_version(request: RobotVersionCaptureRequest):
             status_code=502,
             detail={"message": f"读取或保存版本失败: {exc}"},
         ) from exc
+
+
+@router.post("/robots/version-records/barcode")
+async def complete_version_barcode(request: RobotVersionBarcodeRequest):
+    try:
+        return await run_in_threadpool(
+            version_record_service.complete_barcode_capture, request.capture_id, request.barcode,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=410, detail={"message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail={"message": str(exc)}) from exc
 
 
 @router.get("/robots/version-history")

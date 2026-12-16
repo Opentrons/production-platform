@@ -114,6 +114,22 @@ class DuroVersionComponent(BaseModel):
     custom_specs: list[dict[str, Any]] = Field(default_factory=list)
     custom_properties: list[dict[str, Any]] = Field(default_factory=list)
     source_text: str = ""
+    comparison_enabled: bool = True
+    updated: bool = False
+    original_versions: dict[str, str | None] = Field(default_factory=dict)
+
+
+class DuroVersionSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    product_id: str = Field(min_length=1, max_length=255)
+    parent_id: str = Field(min_length=1, max_length=255)
+    component_id: str = Field(min_length=1, max_length=255)
+    comparison_enabled: bool | None = None
+    app_version: str | None = Field(default=None, max_length=200)
+    firmware_version: str | None = Field(default=None, max_length=200)
+    test_commit_id: str | None = Field(default=None, pattern=r"^(?:[0-9a-fA-F]{7,40})?$")
+    reset_versions: bool = False
 
 
 class DuroVersionGroup(BaseModel):

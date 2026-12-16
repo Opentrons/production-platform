@@ -108,6 +108,7 @@
               <span>{{ t('versions.testVersions.commitHashId') }}</span>
               <span>{{ t('versions.testVersions.revision') }}</span>
               <span>{{ t('versions.testVersions.description') }}</span>
+              <span>{{ t('common.actions.edit') }}</span>
             </div>
           </div>
           <div class="test-version-tree-shell">
@@ -116,14 +117,25 @@
               :data="versionTreeData"
               node-key="key"
               :props="treeProps"
-              :default-expanded-keys="defaultExpandedTreeKeys"
+              :default-expanded-keys="expandedTreeKeys"
+              :auto-expand-parent="false"
+              @node-expand="setTreeExpanded($event, true)"
+              @node-collapse="setTreeExpanded($event, false)"
               :default-expand-all="false"
               :expand-on-click-node="false"
               :empty-text="t('versions.testVersions.noMatches')"
             >
               <template #default="{ data }">
-                <div class="test-version-tree-node" :class="`is-${data.nodeType}`">
+                <div class="test-version-tree-node" :class="[`is-${data.nodeType}`, { 'is-excluded': data.comparison_enabled === false }]">
                   <div class="tree-node-main">
+                    <el-checkbox
+                      v-if="data.nodeType === 'component'"
+                      :model-value="data.comparison_enabled !== false"
+                      :disabled="savingDuroKeys.has(duroSettingsKey(data))"
+                      :aria-label="t('versions.testVersions.includeComparison', { name: data.name })"
+                      @click.stop
+                      @change="(value: string | number | boolean) => toggleDuroComparison(data, Boolean(value))"
+                    />
                     <span class="tree-node-icon">
                       <Box v-if="data.nodeType === 'product'" :size="15" aria-hidden="true" />
                       <FolderOpened v-else-if="data.nodeType === 'parent'" :size="15" aria-hidden="true" />
@@ -132,6 +144,15 @@
                     <div>
                       <strong :title="data.cpn || data.id">{{ data.cpn || data.id }}</strong>
                       <span :title="data.name || t('versions.testVersions.unnamedComponent')">{{ data.name || t('versions.testVersions.unnamedComponent') }}</span>
+                      <el-tooltip v-if="data.updated" placement="top">
+                        <template #content>
+                          <div>{{ t('versions.testVersions.originalDuro') }}</div>
+                          <div>App: {{ data.original_versions?.app_version || '—' }}</div>
+                          <div>FW: {{ data.original_versions?.firmware_version || '—' }}</div>
+                          <div>CommitHash ID: {{ data.original_versions?.test_commit_id || '—' }}</div>
+                        </template>
+                        <el-tag size="small" type="warning" class="duro-updated-tag">Updated</el-tag>
+                      </el-tooltip>
                     </div>
                   </div>
                   <span class="tree-node-kind" :title="data.category || data.nodeTypeLabel || '—'">{{ data.category || data.nodeTypeLabel || '—' }}</span>
@@ -155,6 +176,10 @@
                   </div>
                   <span :title="data.revision || '—'">{{ data.revision || '—' }}</span>
                   <span class="description-cell" :title="data.description || data.source_text">{{ descriptionPreview(data.description || data.source_text) }}</span>
+                  <el-button v-if="data.nodeType === 'component'" link type="primary" :icon="Edit" @click.stop="openDuroEditor(data)">
+                    {{ t('common.actions.edit') }}
+                  </el-button>
+                  <span v-else></span>
                 </div>
               </template>
             </el-tree>
@@ -175,6 +200,9 @@
           </div>
           <div class="test-versions-toolbar-actions">
             <el-input v-model="testSearch" :prefix-icon="Search" clearable :placeholder="t('versions.testVersions.testSearchPlaceholder')" />
+            <el-button :icon="Download" :disabled="!filteredBarcodeRows.length" :title="t('versions.testVersions.exportHint')" @click="exportTestVersions">
+              {{ t('versions.testVersions.exportCsv') }}
+            </el-button>
             <el-button type="primary" :icon="Plus" @click="openAddVersionDialog">
               {{ t('versions.testVersions.addVersion') }}
             </el-button>
@@ -188,7 +216,7 @@
           <template #extra><el-button type="primary" @click="loadTestVersions(true)">{{ t('common.actions.retry') }}</el-button></template>
         </el-result>
         <div v-else-if="!filteredBarcodeRows.length" class="test-versions-state is-empty">
-          <Tickets :size="34" aria-hidden="true" />
+          <el-icon :size="32" aria-hidden="true"><Tickets /></el-icon>
           <strong>{{ t('versions.testVersions.noTestData') }}</strong>
           <span>{{ t('versions.testVersions.noTestDataHint') }}</span>
           <el-button type="primary" :icon="Plus" @click="openAddVersionDialog">
@@ -207,6 +235,7 @@
                 <th>{{ t('versions.testVersions.firmware') }}</th>
                 <th>{{ t('versions.testVersions.compareStatus') }}</th>
                 <th>{{ t('versions.testVersions.queriedAt') }}</th>
+                <th>{{ t('versions.testVersions.lastQueriedBy') }}</th>
                 <th>{{ t('versions.common.actions') }}</th>
               </tr>
             </thead>
@@ -223,10 +252,10 @@
                 <td :title="row.barcode"><code>{{ row.barcode }}</code></td>
                 <td @click.stop>
                   <el-select
-                    :model-value="selectedTestKeyByBarcode[row.barcode] || row.defaultTestKey"
+                    :model-value="row.defaultTestKey"
                     size="small"
                     class="test-field-select"
-                    @change="(value: string) => setSelectedTestKey(row.barcode, value)"
+                    @change="(value: string) => selectedTestKeyByRecord[row.id] = value"
                   >
                     <el-option
                       v-for="option in row.testOptions"
@@ -236,7 +265,7 @@
                     />
                   </el-select>
                 </td>
-                <td :title="row.activeTest.test_version || '—'"><span class="version-value">{{ row.activeTest.test_version || '—' }}</span></td>
+                <td :title="row.activeTest.test_version || '—'"><span class="version-value">{{ displayTestVersion(row.activeTest) }}</span></td>
                 <td :title="row.appVersion"><span :class="{ 'version-value': row.appVersion !== '—' }">{{ row.appVersion }}</span></td>
                 <td :title="row.firmware">{{ row.firmware }}</td>
                 <td>
@@ -249,6 +278,7 @@
                   </el-tag>
                 </td>
                 <td :title="formatDate(row.activeTest.queried_at)">{{ formatDate(row.activeTest.queried_at) }}</td>
+                <td :title="row.queriedBy">{{ row.queriedBy }}</td>
                 <td @click.stop>
                   <el-button
                     link
@@ -286,7 +316,7 @@
                 <th>{{ t('versions.testVersions.selectSoftwareFirmware') }}</th>
                 <th>{{ t('versions.testVersions.ruleTests') }}</th>
                 <th>{{ t('versions.testVersions.ruleFields') }}</th>
-                <th>{{ t('versions.common.actions') }}</th>
+                <th class="comparison-rule-actions">{{ t('versions.common.actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -297,10 +327,15 @@
                 <td :title="rule.productName">{{ rule.productName }}</td>
                 <td :title="rule.duroProductLabel">{{ rule.duroProductLabel }}</td>
                 <td :title="rule.duroParentLabel">{{ rule.duroParentLabel }}</td>
-                <td :title="rule.testNames.join(' · ')">{{ rule.testNames.join(' · ') }}</td>
+                <td>
+                  <div v-for="(name, index) in rule.testNames" :key="index">{{ numberedTest(name, index, rule.componentIds?.[index]) }}</div>
+                </td>
                 <td :title="rule.fields.map(fieldLabel).join(' · ')">{{ rule.fields.map(fieldLabel).join(' · ') }}</td>
                 <td>
                   <el-button link type="primary" @click="openRuleDialog(rule)">{{ t('common.actions.edit') }}</el-button>
+                  <el-button link type="primary" :loading="copyingRules.has(rule.id)" @click="copyComparisonRule(rule)">
+                    {{ t('versions.testVersions.copyRule') }}
+                  </el-button>
                   <el-button link type="danger" @click="deleteComparisonRule(rule.id)">{{ t('common.actions.delete') }}</el-button>
                 </td>
               </tr>
@@ -313,12 +348,18 @@
     <el-dialog
       v-model="addDialogVisible"
       :title="t('versions.testVersions.addVersion')"
-      width="640px"
+      width="min(640px, calc(100vw - 32px))"
+      :show-close="!addCaptureLoading"
+      :close-on-click-modal="!addCaptureLoading"
+      :close-on-press-escape="!addCaptureLoading"
       class="test-version-add-dialog"
       destroy-on-close
       @closed="resetAddDialog"
     >
-      <div class="add-version-form">
+      <el-form class="add-version-form" :disabled="addCaptureLoading" @submit.prevent>
+        <el-alert v-if="duroError && !duroCatalog" type="error" :closable="false" :title="duroError">
+          <el-button link :loading="duroLoading" @click="loadDuro()">{{ t('common.actions.retry') }}</el-button>
+        </el-alert>
         <label class="add-version-field">
           <span>{{ t('versions.testVersions.selectProduct') }}</span>
           <el-select
@@ -358,23 +399,31 @@
         <label class="add-version-field">
           <span>{{ t('versions.testVersions.testField') }}</span>
           <el-select
-            v-model="addForm.testName"
+            v-model="addForm.componentId"
             filterable
-            :disabled="!addForm.productType"
+            :loading="versionProductsLoading || comparisonRulesLoading"
+            :disabled="!captureTestOptions.length"
             :placeholder="t('versions.testVersions.selectTestPlaceholder')"
           >
             <el-option
-              v-for="testName in captureTestOptions"
-              :key="testName"
-              :label="testName"
-              :value="testName"
+              v-for="child in captureTestOptions"
+              :key="child.id"
+              :label="child.label"
+              :value="child.id"
             />
           </el-select>
+          <small v-if="selectedCaptureProduct && !comparisonRulesLoading && !captureTestOptions.length">
+            {{ t('versions.testVersions.noConfiguredTests') }}
+          </small>
         </label>
 
-        <label class="add-version-field">
-          <span>{{ t('versions.testVersions.selectDevice') }}</span>
-          <div class="add-version-device-row">
+        <div class="add-version-field">
+          <el-radio-group v-model="addForm.manual" size="small" :aria-label="t('versions.testVersions.selectDevice')">
+            <el-radio-button :value="false">{{ t('versions.testVersions.onlineDevice') }}</el-radio-button>
+            <el-radio-button :value="true">{{ t('versions.testVersions.manualDevice') }}</el-radio-button>
+          </el-radio-group>
+          <el-input v-if="addForm.manual" v-model="addForm.manualIp" placeholder="192.168.6.55" clearable />
+          <div v-else class="add-version-device-row">
             <el-select
               v-model="addForm.deviceIp"
               filterable
@@ -393,17 +442,25 @@
               {{ t('versions.testVersions.refreshDevices') }}
             </el-button>
           </div>
-          <small v-if="!onlineDevices.length && !deviceListLoading">{{ t('versions.testVersions.noDevices') }}</small>
+          <small v-if="addForm.manual && addForm.manualIp && !validDeviceIp(addForm.manualIp)" role="alert">{{ t('versions.testVersions.manualIpHint') }}</small>
+          <small v-if="!addForm.manual && !onlineDevices.length && !deviceListLoading">{{ t('versions.testVersions.noDevices') }}</small>
+        </div>
+
+        <label class="add-version-field">
+          <span>{{ t('versions.testVersions.queriedBy') }}</span>
+          <el-input v-model="addForm.queriedBy" maxlength="120" :placeholder="t('versions.testVersions.queriedByPlaceholder')" />
         </label>
 
         <div v-if="selectedSoftwareFirmwareGroup" class="add-version-reference">
           <p>{{ t('versions.testVersions.duroReference') }}</p>
-          <ul>
-            <li v-for="child in selectedSoftwareFirmwareGroup.children.slice(0, 6)" :key="child.id">
-              <strong>{{ child.name || child.cpn || child.id }}</strong>
+          <small v-if="!referenceChildren.length">{{ t('versions.testVersions.noComparisonRows') }}</small>
+          <ul v-else>
+            <li v-for="child in referenceChildren" :key="child.id">
+              <strong>{{ selectedTest?.label }}</strong>
               <span>
                 App {{ displayVersion(child.app_version) }}
                 · FW {{ displayVersion(child.firmware_version) }}
+                <span v-if="child.test_commit_id" :title="child.test_commit_id"> · {{ shortCommitId(child.test_commit_id) }}</span>
               </span>
             </li>
           </ul>
@@ -417,21 +474,10 @@
           class="add-version-alert"
         />
 
-        <template v-if="addCaptureResult">
-          <el-divider />
-          <el-descriptions :column="2" border size="small">
-            <el-descriptions-item :label="t('versions.testVersions.barcode')">{{ addCaptureResult.test.sn }}</el-descriptions-item>
-            <el-descriptions-item :label="t('versions.testVersions.testVersion')">{{ addCaptureResult.test.test_version }}</el-descriptions-item>
-            <el-descriptions-item :label="t('versions.testVersions.apiVersion')">{{ appVersionFromTest(addCaptureResult.test) }}</el-descriptions-item>
-            <el-descriptions-item :label="t('versions.testVersions.firmware')">{{ firmwareSummary(addCaptureResult.test) }}</el-descriptions-item>
-            <el-descriptions-item :label="t('versions.testVersions.queriedAt')">{{ formatDate(addCaptureResult.test.queried_at) }}</el-descriptions-item>
-            <el-descriptions-item :label="t('versions.testVersions.robotIp')">{{ addCaptureResult.test.robot_ip }}</el-descriptions-item>
-          </el-descriptions>
-        </template>
-      </div>
+      </el-form>
 
       <template #footer>
-        <el-button @click="addDialogVisible = false">{{ t('common.actions.close') }}</el-button>
+        <el-button :disabled="addCaptureLoading" @click="addDialogVisible = false">{{ t('common.actions.close') }}</el-button>
         <el-button
           type="primary"
           :loading="addCaptureLoading"
@@ -454,7 +500,7 @@
       <div class="comparison-rule-form">
         <label class="add-version-field">
           <span>{{ t('versions.testVersions.ruleProduct') }}</span>
-          <el-select v-model="ruleForm.productType" :placeholder="t('versions.testVersions.selectCaptureProductPlaceholder')" @change="onRuleProductChange">
+          <el-select v-model="ruleForm.productType" :placeholder="t('versions.testVersions.selectCaptureProductPlaceholder')" @change="resetRuleTests">
             <el-option
               v-for="product in versionProducts"
               :key="product.key"
@@ -476,7 +522,7 @@
         </label>
         <label class="add-version-field">
           <span>{{ t('versions.testVersions.selectSoftwareFirmware') }}</span>
-          <el-select v-model="ruleForm.duroParentId" filterable :disabled="!ruleForm.duroProductId" :placeholder="t('versions.testVersions.selectSoftwareFirmwarePlaceholder')">
+          <el-select v-model="ruleForm.duroParentId" filterable :disabled="!ruleForm.duroProductId" :placeholder="t('versions.testVersions.selectSoftwareFirmwarePlaceholder')" @change="resetRuleTests">
             <el-option
               v-for="group in ruleDuroGroups"
               :key="group.parent_id"
@@ -485,17 +531,31 @@
             />
           </el-select>
         </label>
-        <label class="add-version-field">
+        <div class="add-version-field">
           <span>{{ t('versions.testVersions.ruleTests') }}</span>
-          <el-select v-model="ruleForm.testNames" multiple filterable :disabled="!ruleForm.productType" :placeholder="t('versions.testVersions.selectTestPlaceholder')">
+          <el-select v-model="ruleForm.componentIds" multiple filterable :multiple-limit="50" :disabled="!selectedRuleDuroGroup" :placeholder="t('versions.testVersions.selectTestPlaceholder')">
             <el-option
-              v-for="testName in ruleTestOptions"
-              :key="testName"
-              :label="testName"
-              :value="testName"
+              v-for="child in ruleTestOptions"
+              :key="child.id"
+              :label="numberedTest(componentName(child), ruleForm.componentIds.indexOf(child.id), child.id)"
+              :value="child.id"
             />
           </el-select>
-        </label>
+          <div class="add-version-device-row">
+            <el-input
+              v-model="ruleForm.manualTest"
+              maxlength="200"
+              clearable
+              :disabled="!selectedRuleDuroGroup"
+              :placeholder="t('versions.testVersions.manualTestPlaceholder')"
+              @keydown.enter.prevent="addManualTest"
+            />
+            <el-button :icon="Plus" :disabled="!canAddManualTest" @click="addManualTest">
+              {{ t('versions.testVersions.addManualTest') }}
+            </el-button>
+          </div>
+          <small v-if="ruleForm.manualTest.trim() && !canAddManualTest">{{ t('versions.testVersions.manualTestInvalid') }}</small>
+        </div>
         <label class="add-version-field">
           <span>{{ t('versions.testVersions.ruleFields') }}</span>
           <el-checkbox-group v-model="ruleForm.fields">
@@ -513,38 +573,56 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="duroEditVisible" :title="t('versions.testVersions.editDuroVersion')" width="min(560px, calc(100vw - 32px))" :close-on-click-modal="!duroEditSaving" :show-close="!duroEditSaving" :close-on-press-escape="!duroEditSaving">
+      <div class="add-version-form">
+        <strong>{{ editingDuroNode?.name }}</strong>
+        <p class="duro-edit-hint">{{ t('versions.testVersions.editDuroHint') }}</p>
+        <label class="add-version-field">
+          <span>{{ t('versions.testVersions.appVersion') }}</span>
+          <el-input v-model="duroEditForm.app_version" maxlength="200" />
+        </label>
+        <label class="add-version-field">
+          <span>{{ t('versions.testVersions.firmwareVersion') }}</span>
+          <el-input v-model="duroEditForm.firmware_version" maxlength="200" />
+        </label>
+        <label class="add-version-field">
+          <span>{{ t('versions.testVersions.commitHashId') }}</span>
+          <el-input v-model="duroEditForm.test_commit_id" maxlength="40" :placeholder="t('versions.testVersions.commitIdHint')" />
+        </label>
+      </div>
+      <template #footer>
+        <el-button :disabled="duroEditSaving" @click="duroEditVisible = false">{{ t('common.actions.cancel') }}</el-button>
+        <el-button :disabled="duroEditSaving || !editingDuroNode?.updated" @click="saveDuroEditor(true)">{{ t('versions.testVersions.restoreDuro') }}</el-button>
+        <el-button type="primary" :loading="duroEditSaving" @click="saveDuroEditor(false)">{{ t('common.actions.save') }}</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog
       v-model="comparisonDialogVisible"
       :title="comparisonDialogTitle"
-      width="min(980px, calc(100vw - 32px))"
+      width="min(1240px, calc(100vw - 32px))"
       class="comparison-dialog"
     >
-      <table class="test-version-table comparison-detail-table">
+      <div v-if="!comparisonDialogGroups.length">{{ t('versions.testVersions.noComparisonRows') }}</div>
+      <table v-for="group in comparisonDialogGroups" :key="group.rule.id" class="test-version-table comparison-detail-table">
         <thead>
           <tr>
             <th>{{ t('versions.testVersions.testField') }}</th>
-            <th>{{ t('versions.testVersions.testVersion') }}</th>
-            <th>Duro</th>
-            <th>{{ t('versions.testVersions.apiVersion') }}</th>
-            <th>Duro</th>
-            <th>{{ t('versions.testVersions.firmware') }}</th>
-            <th>Duro</th>
+            <template v-for="field in group.rule.fields" :key="field">
+              <th class="comparison-reference">{{ t(comparisonHeaders[field].reference) }}</th>
+              <th>{{ t(comparisonHeaders[field].queried) }}</th>
+            </template>
             <th>{{ t('versions.testVersions.compareStatus') }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!comparisonDialogRows.length">
-            <td colspan="8">{{ t('versions.testVersions.noComparisonRows') }}</td>
-          </tr>
-          <tr v-for="row in comparisonDialogRows" :key="row.key">
-            <td :title="row.testName">{{ row.testName }}</td>
-            <td class="comparison-hash-cell" :title="row.current.test_version"><code>{{ row.current.test_version }}</code></td>
-            <td class="comparison-hash-cell" :title="row.target.test_version"><code>{{ row.target.test_version }}</code></td>
-            <td :title="row.current.app_version">{{ row.current.app_version }}</td>
-            <td :title="row.target.app_version">{{ row.target.app_version }}</td>
-            <td :title="row.current.firmware">{{ row.current.firmware }}</td>
-            <td :title="row.target.firmware">{{ row.target.firmware }}</td>
-            <td><el-tag size="small" :type="statusTagType(row.status)">{{ row.status }}</el-tag></td>
+          <tr v-for="row in group.rows" :key="row.key">
+            <td>{{ numberedTest(row.testName, row.ruleIndex, row.componentId) }}</td>
+            <template v-for="field in group.rule.fields" :key="field">
+              <td class="comparison-reference" :class="{ 'comparison-hash-cell': field === 'test_version' }" :title="row.target[field]">{{ row.target[field] }}</td>
+              <td :class="{ 'comparison-hash-cell': field === 'test_version' }" :title="row.current[field]">{{ row.current[field] }}</td>
+            </template>
+            <td :title="row.statusHint"><el-tag size="small" :type="statusTagType(row.status)">{{ row.status }}</el-tag></td>
           </tr>
         </tbody>
       </table>
@@ -555,33 +633,48 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Box, Connection, Delete, FolderOpened, Loading, Plus, Refresh, Search, Setting, Tickets } from '@element-plus/icons-vue'
+import { Box, Connection, Delete, Download, Edit, FolderOpened, Loading, Plus, Refresh, Search, Setting, Tickets } from '@element-plus/icons-vue'
 import AuthUserMenu from '@/components/AuthUserMenu.vue'
 import { useAppLocale } from '@/i18n'
 import {
   robotApi,
   type RobotInfo,
   type RobotVersionComparisonRule as ApiComparisonRule,
-  type RobotVersionCaptureResponse,
   type RobotVersionHistoryRecord,
   type RobotVersionProduct,
   type RobotVersionProductType,
   type RobotVersionTestEntry,
 } from '@/scripts/api'
-import { duroApi, type DuroVersionCatalogResponse, type DuroVersionComponent, type DuroVersionGroup } from '@/scripts/modules/version_modules/api/duro'
+import { duroApi, type DuroVersionCatalogResponse, type DuroVersionComponent, type DuroVersionGroup, type DuroVersionSettingsUpdate } from '@/scripts/modules/version_modules/api/duro'
+import { buildVersionCsv } from '@/scripts/modules/version_modules/csv'
+import { displayTestVersion, shortCommitId } from '@/scripts/modules/version_modules/testVersion'
+import { captureWithBarcode } from '@/scripts/modules/version_modules/capture'
+import { useAuthStore } from '@/scripts/stores/auth'
 import { useRobotScanStore } from '@/scripts/stores/robotScan'
 import '@/styles/version_modules/version_modules.css'
 import './test_versions.css'
 
 type ActiveTab = 'duro' | 'test' | 'settings'
 type ComparisonField = 'test_version' | 'app_version' | 'firmware'
+const comparisonHeaders = {
+  test_version: { reference: 'versions.testVersions.testReference', queried: 'versions.testVersions.testQueried' },
+  app_version: { reference: 'versions.testVersions.apiReference', queried: 'versions.testVersions.apiQueried' },
+  firmware: { reference: 'versions.testVersions.fwReference', queried: 'versions.testVersions.fwQueried' },
+} as const
 type CompareStatus = 'PASS' | 'FAIL' | 'TODO' | 'N/A'
+type RuleTest = Pick<DuroVersionComponent, 'id' | 'name' | 'cpn'> & { comparison_enabled?: boolean }
+const manualTestPrefix = 'manual:'
 
 interface VersionTreeNode {
   key: string
   nodeType: 'product' | 'parent' | 'component'
   nodeTypeLabel?: string
   id: string
+  product_id?: string
+  parent_id?: string
+  comparison_enabled?: boolean
+  updated?: boolean
+  original_versions?: Record<string, string | null>
   cpn?: string | null
   name: string
   category?: string | null
@@ -615,10 +708,12 @@ interface BarcodeTableRow {
   appVersion: string
   firmware: string
   compareStatus: CompareStatus
+  queriedBy: string
   record: RobotVersionHistoryRecord
 }
 
 interface ComparisonRule {
+  componentIds?: string[]
   id: string
   productType: RobotVersionProductType
   productName: string
@@ -631,8 +726,11 @@ interface ComparisonRule {
 }
 
 interface ComparisonDialogRow {
+  ruleIndex: number
+  componentId?: string
   key: string
   testName: string
+  statusHint: string
   current: Record<ComparisonField, string>
   target: Record<ComparisonField, string>
   status: CompareStatus
@@ -640,6 +738,12 @@ interface ComparisonDialogRow {
 
 const { locale, t } = useAppLocale()
 const robotScanStore = useRobotScanStore()
+const authStore = useAuthStore()
+const savingDuroKeys = ref<Set<string>>(new Set())
+const duroEditVisible = ref(false)
+const duroEditSaving = ref(false)
+const editingDuroNode = ref<VersionTreeNode | null>(null)
+const duroEditForm = reactive({ app_version: '', firmware_version: '', test_commit_id: '' })
 
 const activeTab = ref<ActiveTab>('duro')
 const duroLoading = ref(false)
@@ -650,14 +754,13 @@ const testLoading = ref(false)
 const testError = ref('')
 const testSearch = ref('')
 const testRecords = ref<RobotVersionHistoryRecord[]>([])
-const selectedTestKeyByBarcode = ref<Record<string, string>>({})
+const selectedTestKeyByRecord = ref<Record<string, string>>({})
 const deletingVersionRecordIds = ref<Set<string>>(new Set())
 const treeProps = { label: 'name', children: 'children' }
 
 const addDialogVisible = ref(false)
 const addDialogError = ref('')
 const addCaptureLoading = ref(false)
-const addCaptureResult = ref<RobotVersionCaptureResponse | null>(null)
 const versionProducts = ref<RobotVersionProduct[]>([])
 const versionProductsLoading = ref(false)
 const deviceListLoading = ref(false)
@@ -666,10 +769,14 @@ const addForm = reactive({
   productId: '',
   parentId: '',
   productType: '' as RobotVersionProductType | '',
-  testName: '',
+  componentId: '',
   deviceIp: '',
+  manual: false,
+  manualIp: '',
+  queriedBy: '',
 })
 const comparisonRules = ref<ComparisonRule[]>([])
+const copyingRules = reactive(new Set<string>())
 const comparisonRulesLoading = ref(false)
 const ruleDialogVisible = ref(false)
 const editingRuleId = ref('')
@@ -677,15 +784,17 @@ const ruleForm = reactive({
   productType: '' as RobotVersionProductType | '',
   duroProductId: '',
   duroParentId: '',
-  testNames: [] as string[],
+  componentIds: [] as string[],
+  manualTest: '',
   fields: ['test_version', 'app_version', 'firmware'] as ComparisonField[],
 })
 const comparisonDialogVisible = ref(false)
 const comparisonDialogTitle = ref('')
-const comparisonDialogRows = ref<ComparisonDialogRow[]>([])
+const comparisonDialogGroups = ref<Array<{ rule: ComparisonRule; rows: ComparisonDialogRow[] }>>([])
 
 const versionTreeData = computed(() => filteredGroups.value.map((group) => buildTree(group)))
-const defaultExpandedTreeKeys = computed(() => filteredGroups.value.flatMap((group) => defaultExpandedKeys(group)))
+const expansionStorageKey = 'production-scripts:duro-version-expanded'
+const expandedTreeKeys = ref<string[]>(readTreeExpansion())
 const sourceReady = computed(() => {
   if (activeTab.value === 'duro') return Boolean(duroCatalog.value)
   if (activeTab.value === 'test') return Boolean(testRecords.value.length)
@@ -735,15 +844,37 @@ const selectedCaptureProduct = computed(() => (
   versionProducts.value.find((product) => product.key === addForm.productType) || null
 ))
 
-const captureTestOptions = computed(() => selectedCaptureProduct.value?.test_names ?? [])
+const captureRules = computed(() => {
+  const product = selectedCaptureProduct.value
+  const group = selectedSoftwareFirmwareGroup.value
+  if (!product || !group || comparisonRulesLoading.value) return []
+  return rulesForProduct(product.key)
+    .filter(rule => rule.duroProductId === group.product_id && rule.duroParentId === group.parent_id)
+})
 
+const captureTestOptions = computed(() => configuredTests(selectedSoftwareFirmwareGroup.value, captureRules.value))
+
+function configuredTests(group: DuroVersionGroup | null, rules: ComparisonRule[]) {
+  if (!group) return []
+  const options = new Map<string, RuleTest & { label: string }>()
+  for (const rule of rules) {
+    ruleComponents(group, rule).forEach((child, ruleIndex) => {
+      if (!child || child.comparison_enabled === false || options.has(child.id)) return
+      const label = numberedTest(rule.testNames[ruleIndex], ruleIndex, child.id)
+      options.set(child.id, { ...child, label })
+    })
+  }
+  return [...options.values()]
+}
+
+const selectedTest = computed(() => captureTestOptions.value.find(child => child.id === addForm.componentId))
 const onlineDevices = computed<RobotInfo[]>(() => robotScanStore.scanResult?.online_robots ?? [])
-
-const ruleSelectedProduct = computed(() => (
-  versionProducts.value.find((product) => product.key === ruleForm.productType) || null
-))
-
-const ruleTestOptions = computed(() => ruleSelectedProduct.value?.test_names ?? [])
+const selectedDevice = computed(() => onlineDevices.value.find(robot => robot.ip === addForm.deviceIp))
+const captureIp = computed(() => addForm.manual ? addForm.manualIp.trim() : selectedDevice.value?.ip || '')
+const referenceChildren = computed(() => {
+  const child = referenceForTest(selectedSoftwareFirmwareGroup.value, selectedTest.value)
+  return child && child.comparison_enabled !== false ? [child] : []
+})
 
 const ruleDuroGroups = computed(() => (
   (duroCatalog.value?.groups ?? []).filter((group) => group.product_id === ruleForm.duroProductId)
@@ -753,21 +884,52 @@ const selectedRuleDuroGroup = computed(() => (
   ruleDuroGroups.value.find((group) => group.parent_id === ruleForm.duroParentId) || null
 ))
 
+const ruleTestOptions = computed<RuleTest[]>(() => [
+  ...(selectedRuleDuroGroup.value?.children.filter(child => child.comparison_enabled !== false) ?? []),
+  ...ruleForm.componentIds.filter(id => id.startsWith(manualTestPrefix)).map(manualTest),
+])
+
+const canAddManualTest = computed(() => {
+  const name = ruleForm.manualTest.trim().toLowerCase()
+  return Boolean(selectedRuleDuroGroup.value && name && ruleForm.componentIds.length < 50
+    && !ruleTestOptions.value.some(child => componentName(child).toLowerCase() === name))
+})
+
 const canSaveRule = computed(() => (
   Boolean(ruleForm.productType && ruleForm.duroProductId && ruleForm.duroParentId)
-  && ruleForm.testNames.length > 0
+  && ruleForm.componentIds.length > 0
+  && !ruleForm.manualTest.trim()
+  && ruleForm.componentIds.every(id => ruleTestOptions.value.some(child => child.id === id))
   && ruleForm.fields.length > 0
 ))
 
 const canCaptureVersion = computed(() => (
-  Boolean(addForm.productId && addForm.parentId && addForm.productType && addForm.testName && addForm.deviceIp)
+  Boolean(selectedTest.value)
+  && validDeviceIp(captureIp.value)
+  && Boolean(addForm.queriedBy.trim())
+  && !testLoading.value
   && !addCaptureLoading.value
 ))
+
+const ruleTestLabels = computed(() => {
+  const labels = new Map<string, { index: number; label: string }>()
+  for (const rule of comparisonRules.value) {
+    const scope = [rule.productType, rule.duroProductId, rule.duroParentId]
+    rule.testNames.forEach((name, index) => {
+      const id = rule.componentIds?.[index]
+      const key = JSON.stringify([...scope, id || name])
+      if (!labels.has(key)) labels.set(key, { index, label: numberedTest(name, index, id) })
+    })
+  }
+  return labels
+})
 
 const barcodeRows = computed<BarcodeTableRow[]>(() => (
   testRecords.value.map((record) => {
     const testEntries = Object.entries(record.tests || {})
-    const defaultTestKey = selectedTestKeyByBarcode.value[record.barcode]
+    const id = record._id || record.barcode
+    const selected = selectedTestKeyByRecord.value[id]
+    const defaultTestKey = (record.tests?.[selected] && selected)
       || latestTestKey(testEntries)
       || testEntries[0]?.[0]
       || ''
@@ -775,20 +937,22 @@ const barcodeRows = computed<BarcodeTableRow[]>(() => (
       || testEntries[0]?.[1]
       || emptyTestEntry(record)
     return {
-      id: record._id || record.barcode,
+      id,
       barcode: record.barcode,
       product_name: formatVersionProductName(record.product_type, record.product_name),
       product_type: record.product_type,
       robot_ip: record.robot_ip,
       defaultTestKey,
-      testOptions: testEntries.map(([key, test]) => ({
-        key,
-        label: test.test_name || key,
-      })),
+      testOptions: testEntries.map(([key, test]) => {
+        const scope = [record.product_type, test.duro_product_id, test.duro_parent_id, test.duro_component_id || test.test_name]
+        const option = ruleTestLabels.value.get(JSON.stringify(scope))
+        return { key, label: option?.label ?? numberedTest(test.test_name || key, -1, test.duro_component_id), index: option?.index ?? -1 }
+      }).sort((left, right) => left.index - right.index),
       activeTest: activeEntry,
       appVersion: appVersionFromTest(activeEntry),
-      firmware: firmwareSummary(activeEntry),
-      compareStatus: compareRecordStatus(record),
+      firmware: firmwareSummary(activeEntry, record.product_type),
+      compareStatus: compareRecordStatus(record, activeEntry),
+      queriedBy: record.queried_by || record.tests?.[latestTestKey(testEntries)]?.queried_by || '—',
       record,
     }
   })
@@ -804,8 +968,10 @@ const filteredBarcodeRows = computed(() => {
       row.robot_ip,
       row.activeTest.test_name,
       row.activeTest.test_version,
+      displayTestVersion(row.activeTest),
       row.appVersion,
       row.firmware,
+      row.queriedBy,
       ...row.testOptions.map((option) => option.label),
     ]
     return haystack.some((value) => String(value || '').toLocaleLowerCase().includes(keyword))
@@ -832,34 +998,19 @@ async function loadTestVersions(refresh = false): Promise<void> {
   testLoading.value = true
   testError.value = ''
   try {
-    const response = await robotApi.getVersionHistory({ page: 1, page_size: 500 })
-    testRecords.value = response.data.records
-    syncSelectedTestKeys(response.data.records)
+    const records: RobotVersionHistoryRecord[] = []
+    for (let page = 1; ; page++) {
+      const response = await robotApi.getVersionHistory({ page, page_size: 500 })
+      records.push(...response.data.records)
+      if (!response.data.records.length || records.length >= response.data.total) break
+    }
+    testRecords.value = records
     if (refresh) ElMessage.success(t('versions.testVersions.testRefreshed'))
   } catch (error: any) {
     testError.value = error?.response?.data?.detail?.message || error?.response?.data?.detail || error?.message || t('versions.testVersions.loadFailed')
     testRecords.value = []
   } finally {
     testLoading.value = false
-  }
-}
-
-function syncSelectedTestKeys(records: RobotVersionHistoryRecord[]): void {
-  const next: Record<string, string> = { ...selectedTestKeyByBarcode.value }
-  for (const record of records) {
-    const keys = Object.keys(record.tests || {})
-    if (!keys.length) continue
-    if (!next[record.barcode] || !keys.includes(next[record.barcode])) {
-      next[record.barcode] = latestTestKey(Object.entries(record.tests || {})) || keys[0]
-    }
-  }
-  selectedTestKeyByBarcode.value = next
-}
-
-function setSelectedTestKey(barcode: string, testKey: string): void {
-  selectedTestKeyByBarcode.value = {
-    ...selectedTestKeyByBarcode.value,
-    [barcode]: testKey,
   }
 }
 
@@ -884,9 +1035,7 @@ async function deleteVersionRecord(row: BarcodeTableRow): Promise<void> {
   try {
     await robotApi.deleteVersionHistoryRecord(row.record._id)
     testRecords.value = testRecords.value.filter((record) => record._id !== row.record._id)
-    const nextSelected = { ...selectedTestKeyByBarcode.value }
-    delete nextSelected[row.barcode]
-    selectedTestKeyByBarcode.value = nextSelected
+    delete selectedTestKeyByRecord.value[row.id]
     ElMessage.success(t('versions.testVersions.deleteRecordSuccess'))
   } catch (error: any) {
     ElMessage.error(normalizeError(error) || t('versions.testVersions.deleteRecordFailed'))
@@ -915,10 +1064,11 @@ function refreshActive(): void {
 async function openAddVersionDialog(): Promise<void> {
   addDialogVisible.value = true
   addDialogError.value = ''
-  addCaptureResult.value = null
+  addForm.queriedBy = authStore.user?.display_name || authStore.user?.username || ''
   await Promise.all([
     duroCatalog.value ? Promise.resolve() : loadDuro(),
     loadVersionProducts(),
+    loadComparisonRules(),
     loadDeviceList(),
   ])
 }
@@ -927,10 +1077,12 @@ function resetAddDialog(): void {
   addForm.productId = ''
   addForm.parentId = ''
   addForm.productType = ''
-  addForm.testName = ''
+  addForm.componentId = ''
   addForm.deviceIp = ''
+  addForm.manual = false
+  addForm.manualIp = ''
+  addForm.queriedBy = ''
   addDialogError.value = ''
-  addCaptureResult.value = null
 }
 
 async function loadComparisonRules(): Promise<void> {
@@ -940,18 +1092,30 @@ async function loadComparisonRules(): Promise<void> {
     const response = await robotApi.getVersionComparisonRules()
     comparisonRules.value = response.data.rules.map(mapApiRule)
   } catch (error: any) {
+    comparisonRules.value = []
     ElMessage.error(normalizeError(error) || t('versions.testVersions.loadRulesFailed'))
   } finally {
     comparisonRulesLoading.value = false
+    if (addDialogVisible.value && addForm.productType && !selectedTest.value) {
+      onCaptureProductChange()
+    }
   }
 }
 
-function onRuleProductChange(): void {
-  ruleForm.testNames = []
+function addManualTest(): void {
+  if (!canAddManualTest.value) return
+  ruleForm.componentIds.push(manualTestPrefix + ruleForm.manualTest.trim())
+  ruleForm.manualTest = ''
+}
+
+function resetRuleTests(): void {
+  ruleForm.componentIds = []
+  ruleForm.manualTest = ''
 }
 
 function onRuleDuroProductChange(): void {
   ruleForm.duroParentId = ''
+  resetRuleTests()
 }
 
 function resetRuleForm(): void {
@@ -959,7 +1123,7 @@ function resetRuleForm(): void {
   ruleForm.productType = ''
   ruleForm.duroProductId = ''
   ruleForm.duroParentId = ''
-  ruleForm.testNames = []
+  resetRuleTests()
   ruleForm.fields = ['test_version', 'app_version', 'firmware']
 }
 
@@ -968,6 +1132,7 @@ async function saveComparisonRule(): Promise<void> {
   const product = versionProducts.value.find((item) => item.key === ruleForm.productType)
   const duroProduct = duroProductOptions.value.find((item) => item.id === ruleForm.duroProductId)
   const duroGroup = selectedRuleDuroGroup.value
+  const children = ruleForm.componentIds.map(id => ruleTestOptions.value.find(child => child.id === id)!)
   const payload = {
     product_type: ruleForm.productType,
     product_name: formatVersionProductName(ruleForm.productType, product?.label),
@@ -975,7 +1140,8 @@ async function saveComparisonRule(): Promise<void> {
     duro_product_label: duroProduct?.label || ruleForm.duroProductId,
     duro_parent_id: ruleForm.duroParentId,
     duro_parent_label: duroGroup ? softwareFirmwareLabel(duroGroup) : ruleForm.duroParentId,
-    test_names: [...ruleForm.testNames],
+    test_names: children.map(componentName),
+    duro_component_ids: children.map(child => child.id),
     fields: [...ruleForm.fields],
   }
   try {
@@ -1006,10 +1172,35 @@ async function openRuleDialog(rule?: ComparisonRule): Promise<void> {
     ruleForm.productType = rule.productType
     ruleForm.duroProductId = rule.duroProductId
     ruleForm.duroParentId = rule.duroParentId
-    ruleForm.testNames = [...rule.testNames]
+    ruleForm.componentIds = ruleComponents(selectedRuleDuroGroup.value, rule)
+      .flatMap(child => child && child.comparison_enabled !== false ? [child.id] : [])
     ruleForm.fields = [...rule.fields]
   }
   ruleDialogVisible.value = true
+}
+
+async function copyComparisonRule(rule: ComparisonRule): Promise<void> {
+  if (copyingRules.has(rule.id)) return
+  copyingRules.add(rule.id)
+  try {
+    const { data } = await robotApi.createVersionComparisonRule({
+      product_type: rule.productType,
+      product_name: rule.productName,
+      duro_product_id: rule.duroProductId,
+      duro_product_label: rule.duroProductLabel,
+      duro_parent_id: rule.duroParentId,
+      duro_parent_label: rule.duroParentLabel,
+      test_names: [...rule.testNames],
+      duro_component_ids: rule.componentIds ? [...rule.componentIds] : undefined,
+      fields: [...rule.fields],
+    })
+    comparisonRules.value.unshift(mapApiRule(data))
+    ElMessage.success(t('versions.testVersions.ruleCopied'))
+  } catch (error: any) {
+    ElMessage.error(normalizeError(error) || t('versions.testVersions.saveRuleFailed'))
+  } finally {
+    copyingRules.delete(rule.id)
+  }
 }
 
 async function deleteComparisonRule(ruleId: string): Promise<void> {
@@ -1032,6 +1223,7 @@ function mapApiRule(rule: ApiComparisonRule): ComparisonRule {
     duroParentId: rule.duro_parent_id,
     duroParentLabel: rule.duro_parent_label,
     testNames: rule.test_names || [],
+    ...(rule.duro_component_ids?.length ? { componentIds: rule.duro_component_ids } : {}),
     fields: rule.fields || [],
   }
 }
@@ -1039,8 +1231,8 @@ function mapApiRule(rule: ApiComparisonRule): ComparisonRule {
 function onAddProductChange(): void {
   addForm.parentId = ''
   addForm.productType = ''
-  addForm.testName = ''
-  addCaptureResult.value = null
+  addForm.componentId = ''
+  addDialogError.value = ''
   const groups = selectedProductGroups.value
   if (groups.length === 1) {
     addForm.parentId = groups[0].parent_id
@@ -1049,7 +1241,6 @@ function onAddProductChange(): void {
 }
 
 function onAddParentChange(): void {
-  addCaptureResult.value = null
   addDialogError.value = ''
   const inferred = inferProductType(selectedSoftwareFirmwareGroup.value)
   if (inferred) {
@@ -1057,16 +1248,14 @@ function onAddParentChange(): void {
     onCaptureProductChange()
   } else {
     addForm.productType = ''
-    addForm.testName = ''
+    addForm.componentId = ''
     addDialogError.value = t('versions.testVersions.inferCaptureProductFailed')
   }
 }
 
 function onCaptureProductChange(): void {
-  addCaptureResult.value = null
-  const options = captureTestOptions.value
-  const matched = matchTestName(selectedSoftwareFirmwareGroup.value, options)
-  addForm.testName = matched || options[0] || ''
+  addDialogError.value = ''
+  addForm.componentId = captureTestOptions.value[0]?.id || ''
 }
 
 async function loadVersionProducts(): Promise<void> {
@@ -1075,6 +1264,7 @@ async function loadVersionProducts(): Promise<void> {
   try {
     const response = await robotApi.getVersionProducts()
     versionProducts.value = response.data.products
+    if (addDialogVisible.value && addForm.productType && !selectedTest.value) onCaptureProductChange()
   } catch (error: any) {
     addDialogError.value = normalizeError(error) || t('versions.testVersions.loadCaptureOptionsFailed')
   } finally {
@@ -1112,26 +1302,46 @@ async function refreshDeviceList(): Promise<void> {
 }
 
 async function captureAddVersion(): Promise<void> {
-  if (!canCaptureVersion.value || !addForm.productType) return
-  const device = onlineDevices.value.find((robot) => robot.ip === addForm.deviceIp)
+  const child = selectedTest.value
+  if (!canCaptureVersion.value || !addForm.productType || !child) return
+  const byId = captureRules.value.some(rule => rule.componentIds?.includes(child.id))
+  const legacyName = captureRules.value.filter(rule => !rule.componentIds).flatMap(rule => rule.testNames)
+    .find(name => duroSectionForTest(selectedSoftwareFirmwareGroup.value, name)?.id === child.id)
+  const testName = byId ? componentName(child) : legacyName
+  if (!testName) return
   addCaptureLoading.value = true
   addDialogError.value = ''
-  addCaptureResult.value = null
   try {
-    const response = await robotApi.captureVersion({
-      ip: addForm.deviceIp,
-      port: device?.port ?? 31950,
+    const result = await captureWithBarcode({
+      ip: captureIp.value,
+      port: addForm.manual ? 31950 : selectedDevice.value?.port ?? 31950,
+      duro_product_id: addForm.productId,
+      duro_parent_id: addForm.parentId,
       product_type: addForm.productType,
-      test_name: addForm.testName,
+      test_name: testName,
+      ...(byId ? { duro_component_id: child.id } : {}),
+      queried_by: addForm.queriedBy.trim(),
     })
-    addCaptureResult.value = response.data
-    selectedTestKeyByBarcode.value = {
-      ...selectedTestKeyByBarcode.value,
-      [response.data.record.barcode]: response.data.test_key,
-    }
-    await loadTestVersions()
-    ElMessage.success(t('versions.testVersions.versionSaved'))
+    if (!result) return
+    const saved = result.record
+    testRecords.value = [saved, ...testRecords.value.filter(record => record._id !== saved._id)]
+    selectedTestKeyByRecord.value[saved._id] = result.test_key
+    const status = captureComparisonStatus(saved, child.id)
     addDialogVisible.value = false
+    const summary = `${t('versions.testVersions.versionSaved')} · ${saved.barcode} · ${child.label}`
+    const instruction = status === 'FAIL' ? t('versions.testVersions.stopTest')
+      : status === 'PASS' ? '' : t('versions.testVersions.comparisonIncomplete')
+    await ElMessageBox.alert(
+      instruction ? `${instruction}\n${summary}` : summary,
+      `${t('versions.testVersions.captureComparison')} · ${status}`,
+      {
+        type: status === 'FAIL' ? 'error' : status === 'PASS' ? 'success' : 'warning',
+        confirmButtonText: t('common.actions.confirm'),
+        showClose: false,
+        closeOnClickModal: false,
+        closeOnPressEscape: false,
+      },
+    )
   } catch (error: any) {
     addDialogError.value = normalizeError(error) || t('versions.testVersions.readVersionFailed')
   } finally {
@@ -1141,13 +1351,14 @@ async function captureAddVersion(): Promise<void> {
 
 function inferProductType(group: DuroVersionGroup | null): RobotVersionProductType | null {
   if (!group) return null
-  const text = `${group.product_name} ${group.product_cpn || ''} ${group.parent_name} ${group.parent_cpn || ''}`.toLocaleLowerCase()
+  const text = `${group.product_name} ${group.parent_name}`.toLocaleLowerCase()
   if (text.includes('gripper')) return 'gripper'
   if (text.includes('pipette') || text.includes('p1000') || text.includes('p200') || text.includes('p50') || text.includes('p20')) {
-    if (text.includes('96') && (text.includes('1000') || text.includes('p1000'))) return 'pipette_96_channels_1000ul'
-    if (text.includes('96') && (text.includes('200') || text.includes('p200'))) return 'pipette_96_channels_200ul'
-    if (text.includes('8') || text.includes('multi')) return 'pipette_8_channels'
-    return 'pipette_single_channel'
+    if (/\b96\b|\b96(?:ch|lv)/.test(text)) {
+      return /200|low[ -]volume|96lv/.test(text) ? 'pipette_96_channels_200ul' : 'pipette_96_channels_1000ul'
+    }
+    if (/\b8[ -]?ch|\bmulti/.test(text)) return 'pipette_8_channels'
+    return text.includes('single') ? 'pipette_single_channel' : null
   }
   if (text.includes('robot') || text.includes('flex') || text.includes('ot-3') || text.includes('ot3') || text.includes('gantry')) {
     return 'robot'
@@ -1155,29 +1366,57 @@ function inferProductType(group: DuroVersionGroup | null): RobotVersionProductTy
   return null
 }
 
-function matchTestName(group: DuroVersionGroup | null, options: string[]): string {
-  if (!group || !options.length) return ''
-  const childNames = group.children.map((child) => child.name.toLocaleLowerCase())
-  const parentName = group.parent_name.toLocaleLowerCase()
-  let best = ''
-  let bestScore = 0
-  for (const option of options) {
-    const normalized = option.toLocaleLowerCase().replace(/^\d+\.\s*/, '')
-    for (const childName of [...childNames, parentName]) {
-      const score = overlapScore(normalized, childName)
-      if (score > bestScore) {
-        bestScore = score
-        best = option
-      }
-    }
-  }
-  return bestScore >= 2 ? best : ''
+function numberedTest(name: string, index: number, componentId?: string): string {
+  const text = name.trim().replace(/^\d+\.\s+/, '')
+  const test = componentId?.startsWith(manualTestPrefix) ? text : text
+    .replace(/^\d{3}-\d{5}\s*[·:–—-]\s*/, '')
+    .replace(/^(?:flex robot|gen\s*3\s+(?:gripper|(?:single|multi) pipette(?:\s*-\s*peek)?|96[- ]?(?:ch|lv)(?: pipette)?))\s*(?:[-–—]\s*|\s+)/i, '')
+    .replace(/[\s-]+touch\s*points?$/i, '')
+  const prefix = index < 0 ? name.match(/^\s*\d+\.\s+/)?.[0] || '' : `${index + 1}. `
+  return prefix + (test || text)
 }
 
-function overlapScore(left: string, right: string): number {
-  const leftTokens = left.split(/[^a-z0-9]+/).filter((token) => token.length > 2)
-  const rightTokens = new Set(right.split(/[^a-z0-9]+/).filter((token) => token.length > 2))
-  return leftTokens.reduce((score, token) => score + (rightTokens.has(token) ? 1 : 0), 0)
+function manualTest(id: string): RuleTest {
+  return { id, name: id.slice(manualTestPrefix.length) }
+}
+
+function componentName(child: RuleTest): string {
+  return child.name.trim() || child.cpn || child.id
+}
+
+function ruleComponents(group: DuroVersionGroup | null, rule: ComparisonRule): (RuleTest | null)[] {
+  return rule.testNames.map((name, index) => {
+    const id = rule.componentIds?.[index]
+    if (!id) return duroSectionForTest(group, name)
+    if (id.startsWith(manualTestPrefix)) return manualTest(id)
+    return group?.children.find(child => child.id === id) ?? null
+  })
+}
+
+function referenceForTest(group: DuroVersionGroup | null, test?: RuleTest | null) {
+  if (!group || !test) return null
+  return test.id.startsWith(manualTestPrefix)
+    ? duroSectionForTest(group, test.name)
+    : group.children.find(child => child.id === test.id)
+}
+
+function sectionName(value: string): string {
+  return value.toLowerCase()
+    .replace(/^\s*\d+\.\s*/, '')
+    .replace(/&/g, ' and ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .replace(/ touch ?points?$/, '')
+}
+
+function duroSectionForTest(group: DuroVersionGroup | null, testName: string): DuroVersionComponent | null {
+  const section = sectionName(testName)
+  if (!group || !section) return null
+  const matches = group.children.filter(child => {
+    const name = child.name.split(/\s+[-–—]\s+/).pop() || ''
+    return sectionName(name).replace(/^gen\s*3 96\s*(ch|lv) /, '') === section
+  })
+  return matches.length === 1 ? matches[0] : null
 }
 
 function softwareFirmwareLabel(group: DuroVersionGroup): string {
@@ -1218,12 +1457,13 @@ function appVersionFromTest(test: RobotVersionTestEntry): string {
   return '—'
 }
 
-function firmwareSummary(test: RobotVersionTestEntry): string {
+function firmwareSummary(test: RobotVersionTestEntry, productType: RobotVersionProductType): string {
+  if (productType !== 'robot') return displayVersion(test.instrument?.firmware_version)
   const robot = test.robot || {}
   const fwVersion = robot.fw_version
   if (typeof fwVersion === 'string' && fwVersion.trim()) return displayVersion(fwVersion)
-  if (test.instrument?.firmware_version) return displayVersion(test.instrument.firmware_version)
-  const subsystemVersion = (test.subsystems || []).find((item) => item.firmware_version)?.firmware_version
+  const subsystemVersion = test.subsystems?.find(item =>
+    item.firmware_version && item.firmware_version !== 'N/A')?.firmware_version
   return displayVersion(subsystemVersion)
 }
 
@@ -1231,36 +1471,79 @@ function rulesForProduct(productType: string): ComparisonRule[] {
   return comparisonRules.value.filter((rule) => rule.productType === productType)
 }
 
-function compareRecordStatus(record: RobotVersionHistoryRecord): CompareStatus {
+function captureComparisonStatus(record: RobotVersionHistoryRecord, componentId: string): CompareStatus {
+  const rows = captureRules.value.flatMap(rule => comparisonRowsForRule(record, rule))
+    .filter(row => row.componentId === componentId && row.status !== 'N/A')
+  if (rows.some(row => row.status === 'FAIL')) return 'FAIL'
+  if (rows.some(row => row.status === 'TODO')) return 'TODO'
+  return rows.length ? 'PASS' : 'N/A'
+}
+
+function comparisonGroups(record: RobotVersionHistoryRecord, active: RobotVersionTestEntry) {
   const rules = rulesForProduct(record.product_type)
-  if (!rules.length) return 'N/A'
-  const rows = rules.flatMap((rule) => comparisonRowsForRule(record, rule))
+  const scoped = rules.filter(rule => {
+    if (active.duro_product_id && active.duro_parent_id) {
+      return rule.duroProductId === active.duro_product_id && rule.duroParentId === active.duro_parent_id
+    }
+    return rule.testNames.includes(active.test_name)
+  })
+  return scoped.map(rule => ({ rule, rows: comparisonRowsForRule(record, rule) }))
+    .filter(group => group.rows.length)
+}
+
+function compareRecordStatus(record: RobotVersionHistoryRecord, active: RobotVersionTestEntry): CompareStatus {
+  const rows = comparisonGroups(record, active).flatMap(group => group.rows).filter(row => row.status !== 'N/A')
   if (rows.some((row) => row.status === 'TODO')) return 'TODO'
   if (rows.some((row) => row.status === 'FAIL')) return 'FAIL'
   return rows.length ? 'PASS' : 'N/A'
 }
 
 function comparisonRowsForRule(record: RobotVersionHistoryRecord, rule: ComparisonRule): ComparisonDialogRow[] {
+  const group = (duroCatalog.value?.groups ?? []).find(item => item.product_id === rule.duroProductId && item.parent_id === rule.duroParentId)
   const entries = Object.values(record.tests || {})
-  return rule.testNames.map((testName) => {
-    const target = targetVersionsForRule(rule, testName)
-    const entry = entries.find((item) => item.test_name === testName)
-    const current = entry ? entryVersions(entry) : blankVersions()
-    let status: CompareStatus = entry ? 'PASS' : 'TODO'
-    if (entry) {
+  const belongsToGroup = (entry: RobotVersionTestEntry) =>
+    entry.duro_product_id === rule.duroProductId && entry.duro_parent_id === rule.duroParentId
+  const scopedEntries = entries.filter(belongsToGroup)
+  const legacyEntries = entries.filter(entry => !entry.duro_product_id && !entry.duro_parent_id)
+  if (entries.length && !scopedEntries.length && !legacyEntries.length) return []
+  return ruleComponents(group ?? null, rule).flatMap((section, index) => {
+    const testName = rule.testNames[index]
+    const componentId = rule.componentIds?.[index] || section?.id
+    const matchesName = (item: RobotVersionTestEntry) => !item.duro_component_id
+      && (item.test_name === testName || (section && duroSectionForTest(group ?? null, item.test_name)?.id === section.id))
+    const entry = scopedEntries.find(item => componentId && item.duro_component_id === componentId)
+      ?? scopedEntries.find(matchesName) ?? legacyEntries.find(matchesName)
+    const ambiguousProduct = entry && !entry.duro_product_id && rulesForProduct(record.product_type)
+      .some(other => other.testNames.includes(testName)
+        && (other.duroProductId !== rule.duroProductId || other.duroParentId !== rule.duroParentId))
+    const child = ambiguousProduct ? null : referenceForTest(group ?? null, section)
+    const target = {
+      test_version: shortCommitId(child?.test_commit_id),
+      app_version: displayVersion(child?.app_version),
+      firmware: displayVersion(child?.firmware_version),
+    }
+    const current = entry ? entryVersions(entry, record.product_type) : blankVersions()
+    let status: CompareStatus = 'TODO'
+    if (child?.comparison_enabled === false) {
+      status = 'N/A'
+    } else if (entry) {
       const compared = rule.fields.map((field) => ({
         field,
         current: normalizeComparableForField(current[field], field),
         target: normalizeComparableForField(target[field], field),
       }))
       const hasMissing = compared.some((item) => !item.current || !item.target)
-      const hasMismatch = compared.some((item) => item.current !== item.target)
-      const hasMissingTestHash = compared.some((item) => item.field === 'test_version' && (!item.current || !item.target))
+      const hasMismatch = compared.some(({ current, target }) => current && target && current !== target)
+      const hasMissingTestHash = compared.some((item) => item.field === 'test_version' && item.target && !item.current)
       status = hasMissingTestHash || hasMismatch ? 'FAIL' : hasMissing ? 'TODO' : 'PASS'
     }
     return {
-      key: `${rule.id}:${testName}`,
+      key: `${rule.id}:${index}`,
+      ruleIndex: index,
+      componentId,
       testName,
+      statusHint: !child ? t('versions.testVersions.unmatchedSection')
+        : status === 'N/A' ? t('versions.testVersions.excludedFromComparison') : '',
       current,
       target,
       status,
@@ -1268,64 +1551,11 @@ function comparisonRowsForRule(record: RobotVersionHistoryRecord, rule: Comparis
   })
 }
 
-function targetVersionsForRule(rule: ComparisonRule, testName = ''): Record<ComparisonField, string> {
-  const group = (duroCatalog.value?.groups ?? []).find((item) => item.parent_id === rule.duroParentId)
-  const children = group?.children ?? []
-  const matchedChild = bestDuroChildForTest(children, testName)
+function entryVersions(entry: RobotVersionTestEntry, productType: RobotVersionProductType): Record<ComparisonField, string> {
   return {
-    test_version: firstDuroValue([
-      matchedChild?.test_commit_id,
-      ...children.map((child) => child.test_commit_id),
-    ]),
-    app_version: firstDuroVersionValue([
-      matchedChild?.app_version,
-      ...children.map((child) => child.app_version),
-    ]),
-    firmware: firstDuroVersionValue([
-      matchedChild?.firmware_version,
-      ...children.map((child) => child.firmware_version),
-    ]),
-  }
-}
-
-function bestDuroChildForTest(children: DuroVersionComponent[], testName: string): DuroVersionComponent | null {
-  const normalizedTestName = testName.toLocaleLowerCase().replace(/^\d+\.\s*/, '').trim()
-  if (!children.length || !normalizedTestName) return null
-  let best: DuroVersionComponent | null = null
-  let bestScore = 0
-  for (const child of children) {
-    const haystacks = [
-      child.name,
-      child.cpn,
-      child.category,
-      child.description,
-      child.source_text,
-      child.path.join(' '),
-    ].map((value) => String(value || '').toLocaleLowerCase())
-    let score = Math.max(...haystacks.map((value) => overlapScore(normalizedTestName, value)))
-    if (haystacks.some((value) => value.includes(normalizedTestName))) score += 4
-    if (score > bestScore) {
-      bestScore = score
-      best = child
-    }
-  }
-  return bestScore >= 2 ? best : null
-}
-
-function firstDuroValue(values: Array<string | null | undefined>): string {
-  const value = values.find((item) => typeof item === 'string' && item.trim())
-  return value?.trim() || '—'
-}
-
-function firstDuroVersionValue(values: Array<string | null | undefined>): string {
-  return displayVersion(firstDuroValue(values))
-}
-
-function entryVersions(entry: RobotVersionTestEntry): Record<ComparisonField, string> {
-  return {
-    test_version: entry.test_commit_id || '—',
+    test_version: displayTestVersion(entry),
     app_version: appVersionFromTest(entry),
-    firmware: firmwareSummary(entry),
+    firmware: firmwareSummary(entry, productType),
   }
 }
 
@@ -1338,9 +1568,12 @@ function normalizeComparable(value: string): string {
 }
 
 function normalizeComparableForField(value: string, field: ComparisonField): string {
-  if (field !== 'test_version') return normalizeComparable(displayVersion(value))
+  if (field !== 'test_version') {
+    const version = normalizeComparable(displayVersion(value))
+    return version === '—' || version === 'n/a' ? '' : version
+  }
   const normalized = normalizeComparable(value)
-  return /^[0-9a-f]{7,40}$/.test(normalized) ? normalized : ''
+  return /^[0-9a-f]{10}$/.test(normalized) ? normalized : ''
 }
 
 function displayVersion(value: string | null | undefined): string {
@@ -1364,7 +1597,7 @@ function statusTagType(status: CompareStatus) {
 
 function openComparisonDialog(row: BarcodeTableRow): void {
   comparisonDialogTitle.value = `${row.product_name} · ${row.barcode}`
-  comparisonDialogRows.value = rulesForProduct(row.record.product_type).flatMap((rule) => comparisonRowsForRule(row.record, rule))
+  comparisonDialogGroups.value = comparisonGroups(row.record, row.activeTest)
   comparisonDialogVisible.value = true
 }
 
@@ -1383,6 +1616,89 @@ function formatVersionProductName(productType: string, fallback?: string | null)
 
 function normalizeError(error: any): string {
   return String(error?.response?.data?.detail?.message || error?.response?.data?.detail || error?.message || '').trim()
+}
+
+function validDeviceIp(value: string): boolean {
+  const parts = value.trim().split('.')
+  return parts.length === 4 && parts.every(part => /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)
+}
+
+function exportTestVersions(): void {
+  const keys = ['product', 'barcode', 'testField', 'testVersion', 'apiVersion', 'firmware', 'compareStatus', 'queriedAt', 'lastQueriedBy', 'robotIp']
+  const rows: unknown[][] = [keys.map(key => t(`versions.testVersions.${key}`))]
+  for (const row of filteredBarcodeRows.value) {
+    rows.push([row.product_name, row.barcode, row.activeTest.test_name, displayTestVersion(row.activeTest), row.appVersion, row.firmware, row.compareStatus, formatDate(row.activeTest.queried_at), row.queriedBy, row.activeTest.robot_ip])
+  }
+  const url = URL.createObjectURL(new Blob([buildVersionCsv(rows)], { type: 'text/csv;charset=utf-8;' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `test-versions-${new Date().toISOString().slice(0, 10)}.csv`
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function duroSettingsKey(node: VersionTreeNode): string {
+  return JSON.stringify([node.product_id, node.parent_id, node.id])
+}
+
+function applyDuroComponent(node: VersionTreeNode, component: DuroVersionComponent): void {
+  if (!duroCatalog.value) return
+  for (const group of duroCatalog.value.groups) {
+    if (group.product_id !== node.product_id || group.parent_id !== node.parent_id) continue
+    group.children = group.children.map(child => child.id === component.id ? component : child)
+  }
+}
+
+async function toggleDuroComparison(node: VersionTreeNode, enabled: boolean): Promise<void> {
+  const key = duroSettingsKey(node)
+  if (savingDuroKeys.value.has(key) || !node.product_id || !node.parent_id) return
+  savingDuroKeys.value = new Set([...savingDuroKeys.value, key])
+  try {
+    const { data } = await duroApi.updateVersionSettings({ product_id: node.product_id, parent_id: node.parent_id, component_id: node.id, comparison_enabled: enabled })
+    applyDuroComponent(node, data)
+  } catch (error: any) {
+    ElMessage.error(normalizeError(error) || t('versions.testVersions.saveDuroFailed'))
+  } finally {
+    const pending = new Set(savingDuroKeys.value)
+    pending.delete(key)
+    savingDuroKeys.value = pending
+  }
+}
+
+function openDuroEditor(node: VersionTreeNode): void {
+  editingDuroNode.value = node
+  duroEditForm.app_version = node.app_version || ''
+  duroEditForm.firmware_version = node.firmware_version || ''
+  duroEditForm.test_commit_id = node.test_commit_id || ''
+  duroEditVisible.value = true
+}
+
+async function saveDuroEditor(reset: boolean): Promise<void> {
+  const node = editingDuroNode.value
+  if (!node?.product_id || !node.parent_id || duroEditSaving.value) return
+  const commit = duroEditForm.test_commit_id.trim()
+  if (!reset && commit && !/^[0-9a-fA-F]{7,40}$/.test(commit)) {
+    ElMessage.error(t('versions.testVersions.commitIdHint'))
+    return
+  }
+  const payload: DuroVersionSettingsUpdate = { product_id: node.product_id, parent_id: node.parent_id, component_id: node.id, reset_versions: reset }
+  if (!reset) {
+    for (const field of ['app_version', 'firmware_version', 'test_commit_id'] as const) {
+      const value = duroEditForm[field].trim()
+      if (value !== (node[field] || '')) payload[field] = value || null
+    }
+  }
+  duroEditSaving.value = true
+  try {
+    const { data } = await duroApi.updateVersionSettings(payload)
+    applyDuroComponent(node, data)
+    duroEditVisible.value = false
+    ElMessage.success(t('versions.testVersions.duroSettingsSaved'))
+  } catch (error: any) {
+    ElMessage.error(normalizeError(error) || t('versions.testVersions.saveDuroFailed'))
+  } finally {
+    duroEditSaving.value = false
+  }
 }
 
 function buildTree(group: DuroVersionGroup): VersionTreeNode {
@@ -1413,6 +1729,11 @@ function buildTree(group: DuroVersionGroup): VersionTreeNode {
           key,
           nodeType: 'component',
           id: source.id,
+          product_id: group.product_id,
+          parent_id: group.parent_id,
+          comparison_enabled: source.comparison_enabled,
+          updated: source.updated,
+          original_versions: source.original_versions,
           cpn: source.cpn,
           name: source.name,
           category: source.category,
@@ -1437,9 +1758,25 @@ function buildTree(group: DuroVersionGroup): VersionTreeNode {
   return keyword ? (filterTree(parent, keyword) || parent) : parent
 }
 
-function defaultExpandedKeys(_group: DuroVersionGroup): string[] {
-  // Keep the Duro catalog compact on first load; users can expand the needed product.
-  return []
+function readTreeExpansion(): string[] {
+  try {
+    const keys = JSON.parse(sessionStorage.getItem(expansionStorageKey) || '[]')
+    return Array.isArray(keys) ? keys.filter(key => typeof key === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function setTreeExpanded(node: VersionTreeNode, expanded: boolean): void {
+  const keys = new Set(expandedTreeKeys.value)
+  if (expanded) keys.add(node.key)
+  else keys.delete(node.key)
+  expandedTreeKeys.value = [...keys]
+  try {
+    sessionStorage.setItem(expansionStorageKey, JSON.stringify(expandedTreeKeys.value))
+  } catch {
+    return
+  }
 }
 
 function filterTree(node: VersionTreeNode, keyword: string, ancestorMatched = false): VersionTreeNode | null {
@@ -1458,10 +1795,6 @@ function filterTree(node: VersionTreeNode, keyword: string, ancestorMatched = fa
 function descriptionPreview(value: string): string {
   const text = value.replace(/\s+/g, ' ').trim()
   return text.length > 130 ? `${text.slice(0, 127)}...` : text || '—'
-}
-
-function shortCommitId(value: string): string {
-  return value.length > 12 ? value.slice(0, 12) : value
 }
 
 function shouldShowTestTag(data: VersionTreeNode): boolean {

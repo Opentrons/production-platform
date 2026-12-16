@@ -1528,7 +1528,7 @@
         <el-divider />
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item :label="t('devices.workbench.versions.barcode')">{{ versionCaptureResult.test.sn }}</el-descriptions-item>
-          <el-descriptions-item :label="t('devices.workbench.versions.testVersion')">{{ versionCaptureResult.test.test_version }}</el-descriptions-item>
+          <el-descriptions-item :label="t('devices.workbench.versions.testVersion')">{{ displayTestVersion(versionCaptureResult.test) }}</el-descriptions-item>
           <el-descriptions-item :label="t('devices.workbench.versions.storage')">
             {{ versionCaptureResult.storage === 'sqlite' ? 'SQLite' : 'MongoDB' }}
           </el-descriptions-item>
@@ -1620,6 +1620,8 @@ import {
 } from '@/scripts/api'
 import { useRobotScanStore } from '@/scripts/stores/robotScan'
 import { useAuthStore } from '@/scripts/stores/auth'
+import { captureWithBarcode, withSshFallback } from '@/scripts/modules/version_modules/capture'
+import { displayTestVersion } from '@/scripts/modules/version_modules/testVersion'
 
 const { t } = useI18n()
 const { locale } = useAppLocale()
@@ -1710,10 +1712,7 @@ const subsystemVersionRows = ref<SubsystemVersionRow[]>([])
 const subsystemVersionsLoading = ref(false)
 const subsystemVersionsError = ref('')
 const subsystemTestVersion = ref('N/A')
-const subsystemTestVersionLabel = computed(() => {
-  const normalized = subsystemTestVersion.value.trim()
-  return normalized.match(/(?:^|-)([0-9a-f]{7,40})(?=-|$)/i)?.[1] ?? normalized
-})
+const subsystemTestVersionLabel = computed(() => displayTestVersion({ test_version: subsystemTestVersion.value }))
 const versionCaptureDialogVisible = ref(false)
 const versionCaptureProductType = ref<RobotVersionProductType>('robot')
 const versionCaptureTestName = ref('')
@@ -1893,7 +1892,7 @@ const versionHistoryRows = computed<VersionHistoryRow[]>(() => (
       productName: record.product_name,
       barcode: record.barcode,
       testName: test.test_name,
-      testVersion: test.test_version || 'N/A',
+      testVersion: displayTestVersion(test),
       versionSummary: summarizeVersionTest(test),
       robotIp: test.robot_ip || record.robot_ip,
       queriedAt: test.queried_at
@@ -2613,14 +2612,16 @@ async function captureVersion() {
   versionCaptureError.value = ''
   versionCaptureResult.value = null
   try {
-    const response = await robotApi.captureVersion({
+    const result = await captureWithBarcode({
       ip: selectedIp.value,
       port: currentDevice.value?.port ?? 31950,
       product_type: versionCaptureProductType.value,
-      test_name: versionCaptureTestName.value
+      test_name: versionCaptureTestName.value,
+      queried_by: authStore.user?.display_name || authStore.user?.username || ''
     })
-    versionCaptureResult.value = response.data
-    subsystemTestVersion.value = response.data.test.test_version || 'N/A'
+    if (!result) return
+    versionCaptureResult.value = result
+    subsystemTestVersion.value = result.test.test_version || 'N/A'
     await loadVersionHistory()
     ElMessage.success(t('devices.workbench.versions.saved'))
   } catch (error: any) {
@@ -2653,7 +2654,9 @@ async function loadSubsystemVersions() {
   subsystemVersionsLoading.value = true
   subsystemVersionsError.value = ''
   try {
-    const response = await robotApi.getCurrentVersions(requestIp, currentDevice.value?.port ?? 31950)
+    const port = currentDevice.value?.port ?? 31950
+    const response = await withSshFallback(requestIp, useSsh => robotApi.getCurrentVersions(requestIp, port, useSsh))
+    if (!response) return
     const queriedAt = response.data.queried_at
     const rows = response.data.subsystems.map(subsystem => ({
       name: subsystem.name,

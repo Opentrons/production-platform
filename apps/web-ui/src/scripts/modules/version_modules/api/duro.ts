@@ -119,6 +119,20 @@ export interface DuroVersionComponent {
   custom_specs: Record<string, unknown>[]
   custom_properties: Record<string, unknown>[]
   source_text: string
+  comparison_enabled: boolean
+  updated: boolean
+  original_versions: Record<string, string | null>
+}
+
+export interface DuroVersionSettingsUpdate {
+  product_id: string
+  parent_id: string
+  component_id: string
+  comparison_enabled?: boolean
+  app_version?: string | null
+  firmware_version?: string | null
+  test_commit_id?: string | null
+  reset_versions?: boolean
 }
 
 export interface DuroVersionGroup {
@@ -164,5 +178,7 @@ export const duroApi = {
       params: { refresh }
     }),
   versionCatalog: (refresh = false) =>
-    api.get<DuroVersionCatalogResponse>('/test-versions/duro', { params: { refresh } })
+    api.get<DuroVersionCatalogResponse>('/test-versions/duro', { params: { refresh } }),
+  updateVersionSettings: (payload: DuroVersionSettingsUpdate) =>
+    api.patch<DuroVersionComponent>('/test-versions/duro/component-settings', payload)
 }

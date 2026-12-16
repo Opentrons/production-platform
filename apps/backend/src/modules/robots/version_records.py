@@ -1,24 +1,32 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from hashlib import sha256
 import re
 from threading import RLock
+from time import monotonic
 from typing import Any
 from uuid import uuid4
 
 import requests
+from bson import ObjectId
 
 import core.config as setting
 from core.database import mongodb
-from modules.robots.api_client.client import OpentronsHttpClient
+from modules.duro.runtime import duro_service
+from modules.duro.version_settings import apply_catalog_settings
+from modules.robots.api_client.client import OpentronsApiError, OpentronsHttpClient
 from modules.robots.files.ssh_client import OpentronsSshClient
-from modules.robots.identity import resolve_robot_serial
+from modules.robots.identity import normalize_serial, resolve_robot_serial
+from modules.robots.version_ssh import read_version_snapshot, snapshot_instruments
 
 
 TEST_VERSION_PATH = "/data/.hardware-testing-description"
 TEST_VERSION_COMMAND = f"cat {TEST_VERSION_PATH} 2>/dev/null || true"
 ROBOT_SERIAL_SSH_COMMAND = "cat /var/serial 2>/dev/null || true"
 ROBOT_SUBSYSTEMS = ("gantry_x", "gantry_y", "head", "rear_panel")
+Z_STAGE_TEST = "1. Z STAGE SUBASSEMBLY TEST"
+MANUAL_TEST_PREFIX = "manual:"
 OPENTRONS_GITHUB_REPO = "Opentrons/opentrons"
 
 PRODUCTS: tuple[dict[str, Any], ...] = (
@@ -26,7 +34,7 @@ PRODUCTS: tuple[dict[str, Any], ...] = (
         "key": "robot",
         "label": "Robot（机器人）",
         "test_names": [
-            "1. Z STAGE SUBASSEMBLY TEST",
+            Z_STAGE_TEST,
             "2. DIAGNOSTICS & SERIAL NUMBER PROGRAMMING",
             "3. DIAGNOSTICS FINISHED",
             "4. TESTS USING JOGGING SCRIPT",
@@ -94,6 +102,8 @@ PRODUCTS: tuple[dict[str, Any], ...] = (
 
 _PRODUCT_BY_KEY = {str(product["key"]): product for product in PRODUCTS}
 _PERSIST_LOCK = RLock()
+_PENDING_CAPTURES: dict[str, tuple[float, str, dict[str, Any]]] = {}
+_CAPTURE_TTL_SECONDS = 600
 _COMMIT_ID_CACHE: dict[str, str | None] = {}
 
 
@@ -198,6 +208,9 @@ def _extract_test_commit_ref(value: Any) -> str:
     github_match = re.search(r"/(?:tree|commit)/([^\s?#]+)", text, flags=re.IGNORECASE)
     if github_match:
         return github_match.group(1).rstrip("/")
+    build_sha = re.search(r"_g([0-9a-f]{7,40})(?:-|$)", text, flags=re.IGNORECASE)
+    if build_sha:
+        return build_sha.group(1).lower()
     sha_match = re.search(r"\b[0-9a-f]{7,40}\b", text, flags=re.IGNORECASE)
     if sha_match:
         return sha_match.group(0)
@@ -258,14 +271,18 @@ def _resolve_test_commit_id(ref: str) -> str | None:
     return commit_id
 
 
-def _test_commit_fields(test_version: Any) -> dict[str, str]:
+def _test_commit_fields(test_version: Any, *, stored_ref: str = "", stored_id: str = "") -> dict[str, str]:
     normalized = _normalize_test_version(test_version) or "N/A"
-    commit_ref = _extract_test_commit_ref(normalized)
-    commit_id = _resolve_test_commit_id(commit_ref) if commit_ref else None
+    commit_ref = _extract_test_commit_ref(normalized) or stored_ref
+    commit_id = stored_id if re.fullmatch(r"[0-9a-fA-F]{7,40}", stored_id) else ""
+    if not commit_id and commit_ref:
+        commit_id = _resolve_test_commit_id(commit_ref) or ""
+        if not commit_id and re.fullmatch(r"[0-9a-fA-F]{7,40}", commit_ref):
+            commit_id = commit_ref.lower()
     return {
         "test_version": normalized,
         "test_commit_hash": commit_ref,
-        "test_commit_id": commit_id or "",
+        "test_commit_id": commit_id,
     }
 
 
@@ -316,31 +333,50 @@ def _normalize_subsystem(item: dict[str, Any], name: str) -> dict[str, Any]:
     }
 
 
+class VersionHttpUnavailable(RuntimeError):
+    pass
+
+
+def _check_http_response(payload: Any) -> Any:
+    response = _record(payload)
+    status = _text(response.get("status", payload)).lower().replace(" ", "_")
+    if response.get("busy") is True or status in {"busy", "shutting_down", "shutdown", "shut_down"}:
+        raise VersionHttpUnavailable("Flex HTTP 服务繁忙或正在关闭")
+    return payload
+
+
 def _collect_robot_versions(
     ip: str,
     port: int,
     *,
     require_barcode: bool = True,
+    use_ssh: bool = False,
 ) -> dict[str, Any]:
-    client = _http_client(ip, port)
-    health = _record(client.get_health())
-    try:
-        update_health = _record(client.get_update_server_health())
-    except Exception:
-        update_health = {}
-    subsystem_items = _items(client.request("GET", "/subsystems/status"))
-    subsystem_by_name = {
-        _text(item.get("name")): item
-        for item in subsystem_items
-        if _text(item.get("name"))
-    }
-    barcode = _resolve_robot_barcode(ip, health, update_health)
+    if use_ssh:
+        health = read_version_snapshot(ip, instrument=False)
+        subsystem_by_name = health["nodes"]
+        if not any(
+            subsystem_by_name.get(name, {}).get("current_fw_version") is not None
+            for name in ROBOT_SUBSYSTEMS
+        ):
+            raise RuntimeError("SSH 未读到 Robot 固件版本")
+        barcode = _text(health.get("barcode"), "N/A")
+    else:
+        client = _http_client(ip, port)
+        health = _record(_check_http_response(client.get_health()))
+        subsystem_items = _items(_check_http_response(client.request("GET", "/subsystems/status")))
+        subsystem_by_name = {_text(item.get("name")): item for item in subsystem_items}
+        try:
+            update_health = _record(client.get_update_server_health())
+        except Exception:
+            update_health = {}
+        barcode = _resolve_robot_barcode(ip, health, update_health)
     if require_barcode and barcode == "N/A":
         raise RuntimeError("设备未返回 Robot 条码")
 
     return {
         "barcode": barcode,
-        "test_version": _read_test_version(ip),
+        "test_version": _normalize_test_version(health["test_version"]) if use_ssh else _read_test_version(ip),
         "robot": {
             "name": _text(health.get("name"), "N/A"),
             "model": _text(health.get("robot_model", health.get("robotModel")), "N/A"),
@@ -388,9 +424,15 @@ def _instrument_matches(product_key: str, item: dict[str, Any]) -> bool:
     return False
 
 
-def _collect_instrument_versions(ip: str, port: int, product_key: str) -> dict[str, Any]:
-    client = _http_client(ip, port)
-    instruments = _items(client.get_instruments())
+def _collect_instrument_versions(
+    ip: str, port: int, product_key: str, *, use_ssh: bool = False,
+) -> dict[str, Any]:
+    if use_ssh:
+        health = read_version_snapshot(ip, instrument=True)
+        instruments = snapshot_instruments(health)
+    else:
+        client = _http_client(ip, port)
+        instruments = _items(_check_http_response(client.get_instruments()))
     instrument = next(
         (item for item in instruments if _instrument_matches(product_key, item)),
         None,
@@ -403,14 +445,15 @@ def _collect_instrument_versions(ip: str, port: int, product_key: str) -> dict[s
         "N/A",
     )
 
-    try:
-        health = _record(client.get_health())
-    except Exception:
-        health = {}
+    if use_ssh:
+        if instrument.get("firmwareVersion") is None:
+            raise RuntimeError(f"SSH 未读到 {instrument['subsystem']} 固件版本")
+    else:
+        health = _record(_check_http_response(client.get_health()))
 
     return {
         "barcode": barcode or "N/A",
-        "test_version": _read_test_version(ip),
+        "test_version": _normalize_test_version(health["test_version"]) if use_ssh else _read_test_version(ip),
         "robot": {
             "name": _text(health.get("name"), "N/A"),
             "model": _text(health.get("robot_model", health.get("robotModel")), "N/A"),
@@ -509,14 +552,16 @@ def _collect_versions(
     product_key: str,
     *,
     require_barcode: bool = True,
+    use_ssh: bool = False,
 ) -> dict[str, Any]:
-    if product_key == "robot":
-        return _collect_robot_versions(
-            ip,
-            port,
-            require_barcode=require_barcode,
-        )
-    return _collect_instrument_versions(ip, port, product_key)
+    try:
+        if product_key == "robot":
+            return _collect_robot_versions(ip, port, require_barcode=require_barcode, use_ssh=use_ssh)
+        return _collect_instrument_versions(ip, port, product_key, use_ssh=use_ssh)
+    except OpentronsApiError as exc:
+        if exc.status_code is None or exc.status_code in {408, 409, 423, 429} or exc.status_code >= 500:
+            raise VersionHttpUnavailable("Flex HTTP 服务不可用或繁忙") from exc
+        raise
 
 
 def _get_collection():
@@ -558,7 +603,11 @@ def _serialize_test_entry(value: Any) -> Any:
     if not isinstance(value, dict):
         return value
     entry = dict(value)
-    fields = _test_commit_fields(entry.get("test_version"))
+    fields = _test_commit_fields(
+        entry.get("test_version"),
+        stored_ref=_text(entry.get("test_commit_hash")),
+        stored_id=_text(entry.get("test_commit_id")),
+    )
     entry.update(fields)
     return entry
 
@@ -584,8 +633,10 @@ def list_products() -> dict[str, Any]:
     }
 
 
-def get_current_robot_versions(ip: str, port: int = setting.ROBOT_HEALTH_PORT) -> dict[str, Any]:
-    captured = _collect_versions(ip, port, "robot", require_barcode=False)
+def get_current_robot_versions(
+    ip: str, port: int = setting.ROBOT_HEALTH_PORT, *, use_ssh: bool = False,
+) -> dict[str, Any]:
+    captured = _collect_versions(ip, port, "robot", require_barcode=False, use_ssh=use_ssh)
     return {
         "ip": ip,
         "port": port,
@@ -594,28 +645,71 @@ def get_current_robot_versions(ip: str, port: int = setting.ROBOT_HEALTH_PORT) -
     }
 
 
+def _duro_tests(product_id: str, parent_id: str) -> dict[str, str]:
+    catalog = apply_catalog_settings(duro_service.get_version_catalog())
+    for group in catalog.groups:
+        if group.product_id == product_id and group.parent_id == parent_id:
+            return {
+                child.id: child.name.strip() or child.cpn or child.id
+                for child in group.children if child.comparison_enabled
+            }
+    raise ValueError("未找到对应的 Duro 产品和版本组")
+
+
+def _rule_test_name(component_id: str, tests: dict[str, str]) -> str:
+    if component_id.startswith(MANUAL_TEST_PREFIX):
+        name = component_id.removeprefix(MANUAL_TEST_PREFIX)
+        if not name or name != name.strip() or len(name) > 200 or not name.isprintable():
+            raise ValueError("请填写有效的手动测试字段，最多 200 个字符")
+        return name
+    if component_id not in tests:
+        raise ValueError("Duro 测试子项不存在或已取消勾选")
+    return tests[component_id]
+
+
 def capture_version(
     *,
     ip: str,
     port: int,
     product_type: str,
     test_name: str,
+    queried_by: str = "",
+    use_ssh: bool = False,
+    duro_product_id: str | None = None,
+    duro_parent_id: str | None = None,
+    duro_component_id: str | None = None,
 ) -> dict[str, Any]:
     normalized_product_type = str(product_type or "").strip()
     product = _PRODUCT_BY_KEY.get(normalized_product_type)
     if product is None:
         raise ValueError("不支持的产品类型")
     normalized_test_name = str(test_name or "").strip()
-    if normalized_test_name not in product["test_names"]:
+    if duro_component_id:
+        if not duro_product_id or not duro_parent_id:
+            raise ValueError("请选择 Duro 产品和版本组")
+        rule = _get_rule_collection().find_one({
+            "product_type": normalized_product_type,
+            "duro_product_id": duro_product_id,
+            "duro_parent_id": duro_parent_id,
+            "duro_component_ids": duro_component_id,
+        })
+        if not rule:
+            raise ValueError("该测试项未在当前产品的对比规则中配置，请刷新规则")
+        tests = {} if duro_component_id.startswith(MANUAL_TEST_PREFIX) else _duro_tests(duro_product_id, duro_parent_id)
+        normalized_test_name = _rule_test_name(duro_component_id, tests)
+    elif normalized_test_name not in product["test_names"]:
         raise ValueError("测试过程不属于所选产品")
 
     queried_at = _utc_now()
-    # Match Device Control "查询版本": allow missing barcode and still return versions.
-    captured = _collect_versions(ip, port, normalized_product_type, require_barcode=False)
-    barcode = _text(captured.get("barcode"), "N/A") or "N/A"
+    captured = _collect_versions(ip, port, normalized_product_type, require_barcode=False, use_ssh=use_ssh)
+    manual_robot_sn = normalized_product_type == "robot" and bool(
+        re.search(r"\bZ STAGE SUBASSEMBLY TEST(?: TOUCHPOINT)?$", normalized_test_name, re.IGNORECASE)
+    )
+    barcode = None if manual_robot_sn else normalize_serial(captured.get("barcode"))
     commit_fields = _test_commit_fields(captured.get("test_version"))
     test_entry = {
         "test_name": normalized_test_name,
+        "queried_by": str(queried_by or "").strip(),
         "sn": barcode,
         "robot_ip": ip,
         **commit_fields,
@@ -624,38 +718,85 @@ def capture_version(
         **({"subsystems": captured["subsystems"]} if "subsystems" in captured else {}),
         **({"instrument": captured["instrument"]} if "instrument" in captured else {}),
     }
+    if duro_product_id and duro_parent_id:
+        test_entry.update(duro_product_id=duro_product_id, duro_parent_id=duro_parent_id)
+    if duro_component_id:
+        test_entry["duro_component_id"] = duro_component_id
+    if not barcode or barcode in {"-", "—"}:
+        capture_id = uuid4().hex
+        with _PERSIST_LOCK:
+            now = monotonic()
+            for key in list(_PENDING_CAPTURES):
+                if _PENDING_CAPTURES[key][0] <= now:
+                    del _PENDING_CAPTURES[key]
+            if len(_PENDING_CAPTURES) >= 256:
+                del _PENDING_CAPTURES[next(iter(_PENDING_CAPTURES))]
+            _PENDING_CAPTURES[capture_id] = (now + _CAPTURE_TTL_SECONDS, normalized_product_type, test_entry)
+        return {
+            "requires_barcode": True,
+            "capture_id": capture_id,
+            "barcode_reason": "z_stage" if manual_robot_sn else "missing",
+        }
+    return _save_capture(normalized_product_type, test_entry)
+
+
+def complete_barcode_capture(capture_id: str, barcode: str) -> dict[str, Any]:
+    serial = normalize_serial(barcode)
+    if not serial or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", serial):
+        raise ValueError("请输入有效的产品条码")
+    with _PERSIST_LOCK:
+        pending = _PENDING_CAPTURES.get(capture_id)
+        if not pending or pending[0] <= monotonic():
+            _PENDING_CAPTURES.pop(capture_id, None)
+            raise LookupError("补录已过期或已完成，请重新查询")
+        _, product_type, entry = pending
+        result = _save_capture(product_type, {**entry, "sn": serial, "barcode_source": "manual"})
+        del _PENDING_CAPTURES[capture_id]
+        return result
+
+
+def _save_capture(normalized_product_type: str, test_entry: dict[str, Any]) -> dict[str, Any]:
+    product = _PRODUCT_BY_KEY[normalized_product_type]
+    barcode = test_entry["sn"]
+    if test_entry.get("duro_component_id"):
+        scope = [test_entry[key] for key in ("duro_product_id", "duro_parent_id", "duro_component_id")]
+        test_key = "duro_" + sha256("\x00".join(scope).encode()).hexdigest()
+    else:
+        test_key = _test_key(test_entry["test_name"])
     collection = _get_collection()
 
     with _PERSIST_LOCK:
-        existing = collection.find_one({"barcode": barcode})
+        lookup = {"barcode": barcode}
+        existing = collection.find_one(lookup)
         if existing and existing.get("product_type") not in (None, normalized_product_type):
             raise ValueError("该条码已用于其他产品类型")
         tests = dict(existing.get("tests") or {}) if existing else {}
-        tests[_test_key(normalized_test_name)] = test_entry
+        tests[test_key] = test_entry
         now = _utc_now()
         collection.update_one(
-            {"barcode": barcode},
+            lookup,
             {
                 "$set": {
                     "barcode": barcode,
                     "sn": barcode,
                     "product_type": normalized_product_type,
                     "product_name": product["label"],
-                    "robot_ip": ip,
+                    "robot_ip": test_entry["robot_ip"],
                     "tests": tests,
+                    "queried_by": test_entry["queried_by"],
                     "updated_at": now,
                 },
                 "$setOnInsert": {"created_at": now},
             },
             upsert=True,
         )
-        stored = collection.find_one({"barcode": barcode}) or {}
+        stored = collection.find_one(lookup) or {}
 
     return {
         "success": True,
         "created": existing is None,
         "storage": _storage_label(),
-        "test_key": _test_key(normalized_test_name),
+        "test_key": test_key,
         "test": test_entry,
         "record": _serialize_document(stored),
     }
@@ -687,6 +828,8 @@ def delete_history_record(record_id: str) -> dict[str, Any]:
         raise ValueError("版本记录 ID 不能为空")
     collection = _get_collection()
     result = collection.delete_one({"_id": normalized_id})
+    if not result.deleted_count and ObjectId.is_valid(normalized_id):
+        result = collection.delete_one({"_id": ObjectId(normalized_id)})
     return {"success": bool(getattr(result, "deleted_count", 0)), "id": normalized_id}
 
 
@@ -702,6 +845,12 @@ def _normalize_rule_payload(payload: dict[str, Any]) -> dict[str, Any]:
     test_names = [str(item).strip() for item in payload.get("test_names") or [] if str(item).strip()]
     if not test_names:
         raise ValueError("至少需要一个对比测试")
+    component_ids = payload.get("duro_component_ids") or []
+    if component_ids:
+        tests = _duro_tests(_text(payload.get("duro_product_id")), _text(payload.get("duro_parent_id")))
+        if len(set(component_ids)) != len(component_ids):
+            raise ValueError("测试字段不能重复")
+        test_names = [_rule_test_name(item, tests) for item in component_ids]
     return {
         "product_type": product_type,
         "product_name": _text(payload.get("product_name"), str(_PRODUCT_BY_KEY[product_type]["label"])),
@@ -710,6 +859,7 @@ def _normalize_rule_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "duro_parent_id": _text(payload.get("duro_parent_id")),
         "duro_parent_label": _text(payload.get("duro_parent_label")),
         "test_names": test_names,
+        "duro_component_ids": component_ids,
         "fields": normalized_fields,
     }
 
