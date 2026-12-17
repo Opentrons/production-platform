@@ -3,6 +3,7 @@ import type { RouteRecordRaw } from 'vue-router'
 import { pinia } from '@/scripts/stores'
 import { useAuthStore } from '@/scripts/stores/auth'
 import { i18n } from '@/i18n'
+import { canAccessPath, defaultPathForRole } from '@/scripts/access/permissions'
 import { isLocalPipSettingsPreview } from './pipSettingsPreview'
 
 const DEFAULT_FAVICON = '/favicon.png'
@@ -21,6 +22,12 @@ const routes: RouteRecordRaw[] = [
     name: 'Login',
     component: () => import('@/views/auth/LoginView.vue'),
     meta: { standalone: true, public: true, titleKey: 'titles.login', favicon: DEFAULT_FAVICON },
+  },
+  {
+    path: '/register',
+    name: 'Register',
+    component: () => import('@/views/auth/RegisterView.vue'),
+    meta: { standalone: true, public: true, titleKey: 'titles.register', favicon: DEFAULT_FAVICON },
   },
   {
     path: '/',
@@ -207,8 +214,15 @@ const router = createRouter({
   routes,
 })
 
-function defaultAuthenticatedPath(): string {
-  return '/'
+function defaultAuthenticatedPath(authStore = useAuthStore(pinia)): string {
+  return defaultPathForRole(authStore.permissions, authStore.user?.role)
+}
+
+function safeInternalPath(value: unknown, fallback: string): string {
+  const path = typeof value === 'string' ? value : fallback
+  if (!path.startsWith('/') || path.startsWith('//')) return fallback
+  if (path === '/login' || path === '/register') return fallback
+  return path
 }
 
 router.beforeEach(async (to) => {
@@ -220,19 +234,21 @@ router.beforeEach(async (to) => {
 
   // The login screen must remain usable while the backend is starting or unavailable.
   // An existing in-memory session is still handled by the normal restore path.
-  if (to.name === 'Login' && !authStore.initialized) return true
+  if ((to.name === 'Login' || to.name === 'Register') && !authStore.initialized) return true
 
   await authStore.restore()
   if (to.meta.public) {
-    if (to.name === 'Login' && authStore.authenticated) {
-      const defaultPath = defaultAuthenticatedPath()
-      const redirect = typeof to.query.redirect === 'string' ? to.query.redirect : defaultPath
-      return redirect.startsWith('/') && !redirect.startsWith('//') && redirect !== '/login' ? redirect : defaultPath
+    if ((to.name === 'Login' || to.name === 'Register') && authStore.authenticated) {
+      const defaultPath = defaultAuthenticatedPath(authStore)
+      return safeInternalPath(to.query.redirect, defaultPath)
     }
     return true
   }
   if (!authStore.authenticated) {
     return { name: 'Login', query: { redirect: to.fullPath } }
+  }
+  if (!canAccessPath(authStore.permissions, authStore.user?.role, to.path)) {
+    return defaultAuthenticatedPath(authStore)
   }
   return true
 })

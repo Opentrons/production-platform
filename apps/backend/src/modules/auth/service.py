@@ -77,8 +77,8 @@ class AuthService:
 
     @staticmethod
     def hash_password(password: str) -> str:
-        if len(password) < 12:
-            raise ValueError("Password must contain at least 12 characters")
+        if len(password) < 6:
+            raise ValueError("Password must contain at least 6 characters")
         return PASSWORD_HASH.hash(password)
 
     def create_user(

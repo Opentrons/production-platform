@@ -2,10 +2,13 @@
   <div class="settings-view">
     <div class="settings-tabs-wrap">
       <el-tabs v-model="activeTab" class="settings-tabs">
-        <el-tab-pane v-if="accountAuth.user?.role === 'admin'" :label="t('accounts.title')" name="accounts" lazy>
+        <el-tab-pane v-if="canManageAccounts" :label="t('accounts.title')" name="accounts" lazy>
           <AccountSettings />
         </el-tab-pane>
-        <el-tab-pane :label="t('settings.upload')" name="upload">
+        <el-tab-pane v-if="canManagePermissions" :label="t('permissions.title')" name="permissions" lazy>
+          <AccessPermissionsSettings />
+        </el-tab-pane>
+        <el-tab-pane v-if="canUseSystemSettings" :label="t('settings.upload')" name="upload">
           <div v-loading="loading" class="settings-content">
             <el-alert
               v-if="settingsError"
@@ -179,7 +182,7 @@
             </section>
           </div>
         </el-tab-pane>
-        <el-tab-pane :label="t('settings.proxy')" name="proxy">
+        <el-tab-pane v-if="canUseSystemSettings" :label="t('settings.proxy')" name="proxy">
           <div v-loading="proxyLoading" class="settings-content proxy-settings-content">
             <el-alert
               v-if="proxyError"
@@ -264,6 +267,7 @@
       <div class="tabs-actions">
         <el-tooltip :content="t('common.actions.refresh')" placement="bottom">
           <el-button
+            v-if="activeTab === 'upload' || activeTab === 'proxy'"
             :icon="Refresh"
             :loading="activeTab === 'upload' ? loading : proxyLoading"
             circle
@@ -279,8 +283,8 @@
 
 <script setup lang="ts">
 import AccountSettings from './AccountSettings.vue'
+import AccessPermissionsSettings from './AccessPermissionsSettings.vue'
 import { useAuthStore } from '@/scripts/stores/auth'
-const accountAuth = useAuthStore()
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
@@ -292,8 +296,20 @@ import type {
 } from '@/scripts/types'
 import { formatTestType } from '@/scripts/utils/testNames'
 import { useAppLocale } from '@/i18n'
+import { hasModule } from '@/scripts/access/permissions'
 
+const accountAuth = useAuthStore()
 const { t } = useAppLocale()
+
+const canManageAccounts = computed(() =>
+  hasModule(accountAuth.permissions, accountAuth.user?.role, 'account_management'),
+)
+const canManagePermissions = computed(() =>
+  hasModule(accountAuth.permissions, accountAuth.user?.role, 'access_permissions'),
+)
+const canUseSystemSettings = computed(() =>
+  hasModule(accountAuth.permissions, accountAuth.user?.role, 'system_settings'),
+)
 
 const activeTab = ref('upload')
 const loading = ref(true)
@@ -563,7 +579,7 @@ const saveProxySubscription = async () => {
 const refreshActiveSettings = () => {
   if (activeTab.value === 'proxy') {
     fetchProxyStatus()
-  } else {
+  } else if (activeTab.value === 'upload') {
     fetchUploadSettings()
   }
 }
@@ -577,8 +593,24 @@ watch(activeTab, tab => {
   }
 })
 
+watch(
+  [canManageAccounts, canManagePermissions, canUseSystemSettings],
+  () => {
+    const available = [
+      canManageAccounts.value ? 'accounts' : '',
+      canManagePermissions.value ? 'permissions' : '',
+      canUseSystemSettings.value ? 'upload' : '',
+      canUseSystemSettings.value ? 'proxy' : '',
+    ].filter(Boolean)
+    if (!available.includes(activeTab.value)) {
+      activeTab.value = available[0] || 'upload'
+    }
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
-  fetchUploadSettings()
+  if (canUseSystemSettings.value) fetchUploadSettings()
 })
 
 onBeforeUnmount(stopProxyPolling)

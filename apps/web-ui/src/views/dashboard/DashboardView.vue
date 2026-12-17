@@ -7,7 +7,11 @@
         </a>
         <div class="topbar-actions">
           <nav class="top-links" :aria-label="copy.navigationAria">
-            <div class="top-dropdown" :class="{ 'is-open': openNavigationMenu === 'product-tests' }">
+            <div
+              v-if="canShowProductLine"
+              class="top-dropdown"
+              :class="{ 'is-open': openNavigationMenu === 'product-tests' }"
+            >
               <button
                 class="top-link top-dropdown-trigger"
                 type="button"
@@ -33,7 +37,11 @@
                 </a>
               </div>
             </div>
-            <div class="top-dropdown" :class="{ 'is-open': openNavigationMenu === 'version-management' }">
+            <div
+              v-if="canShowVersions"
+              class="top-dropdown"
+              :class="{ 'is-open': openNavigationMenu === 'version-management' }"
+            >
               <button
                 class="top-link top-dropdown-trigger"
                 type="button"
@@ -53,7 +61,11 @@
                 </a>
               </div>
             </div>
-            <div class="top-dropdown" :class="{ 'is-open': openNavigationMenu === 'engineering-changes' }">
+            <div
+              v-if="canShowEngineeringChanges"
+              class="top-dropdown"
+              :class="{ 'is-open': openNavigationMenu === 'engineering-changes' }"
+            >
               <button
                 class="top-link top-dropdown-trigger"
                 type="button"
@@ -73,7 +85,11 @@
                 </a>
               </div>
             </div>
-            <div class="top-dropdown" :class="{ 'is-open': openNavigationMenu === 'online-tools' }">
+            <div
+              v-if="canShowOnlineTools || canShowDownloads"
+              class="top-dropdown"
+              :class="{ 'is-open': openNavigationMenu === 'online-tools' }"
+            >
               <button
                 class="top-link top-dropdown-trigger"
                 :class="{ 'is-active': isDownloadsView }"
@@ -86,13 +102,13 @@
                 <ChevronDown class="top-dropdown-chevron" :size="14" aria-hidden="true" />
               </button>
               <div class="top-dropdown-menu is-right" role="menu" @click.stop>
-                <a href="/tools/bridge-gpt-token" role="menuitem" @click="closeNavigationMenu">
+                <a v-if="canShowOnlineTools" href="/tools/bridge-gpt-token" role="menuitem" @click="closeNavigationMenu">
                   {{ copy.nav.bridgeGptToken }}
                 </a>
-                <a href="/tools/pip-settings-review" role="menuitem" @click="closeNavigationMenu">
+                <a v-if="canShowOnlineTools" href="/tools/pip-settings-review" role="menuitem" @click="closeNavigationMenu">
                   {{ copy.nav.pipSettingsReview }}
                 </a>
-                <a href="/downloads" role="menuitem" @click="closeNavigationMenu">
+                <a v-if="canShowDownloads" href="/downloads" role="menuitem" @click="closeNavigationMenu">
                   {{ copy.nav.downloads }}
                 </a>
               </div>
@@ -304,7 +320,11 @@
           </a>
           <div class="topbar-actions">
             <nav class="top-links" :aria-label="copy.navigationAria">
-              <div class="top-dropdown" :class="{ 'is-open': openNavigationMenu === 'product-tests' }">
+              <div
+                v-if="canShowProductLine"
+                class="top-dropdown"
+                :class="{ 'is-open': openNavigationMenu === 'product-tests' }"
+              >
                 <button
                   class="top-link top-dropdown-trigger"
                   type="button"
@@ -330,7 +350,11 @@
                   </a>
                 </div>
               </div>
-              <div class="top-dropdown" :class="{ 'is-open': openNavigationMenu === 'version-management' }">
+              <div
+                v-if="canShowVersions"
+                class="top-dropdown"
+                :class="{ 'is-open': openNavigationMenu === 'version-management' }"
+              >
                 <button
                   class="top-link top-dropdown-trigger"
                   type="button"
@@ -350,7 +374,11 @@
                   </a>
                 </div>
               </div>
-              <div class="top-dropdown" :class="{ 'is-open': openNavigationMenu === 'engineering-changes' }">
+              <div
+                v-if="canShowEngineeringChanges"
+                class="top-dropdown"
+                :class="{ 'is-open': openNavigationMenu === 'engineering-changes' }"
+              >
                 <button
                   class="top-link top-dropdown-trigger"
                   type="button"
@@ -370,7 +398,11 @@
                   </a>
                 </div>
               </div>
-              <div class="top-dropdown" :class="{ 'is-open': openNavigationMenu === 'online-tools' }">
+              <div
+                v-if="canShowOnlineTools || canShowDownloads"
+                class="top-dropdown"
+                :class="{ 'is-open': openNavigationMenu === 'online-tools' }"
+              >
                 <button
                   class="top-link top-dropdown-trigger"
                   :class="{ 'is-active': isDownloadsView }"
@@ -383,13 +415,13 @@
                   <ChevronDown class="top-dropdown-chevron" :size="14" aria-hidden="true" />
                 </button>
                 <div class="top-dropdown-menu is-right" role="menu" @click.stop>
-                  <a href="/tools/bridge-gpt-token" role="menuitem" @click="closeNavigationMenu">
+                  <a v-if="canShowOnlineTools" href="/tools/bridge-gpt-token" role="menuitem" @click="closeNavigationMenu">
                     {{ copy.nav.bridgeGptToken }}
                   </a>
-                  <a href="/tools/pip-settings-review" role="menuitem" @click="closeNavigationMenu">
+                  <a v-if="canShowOnlineTools" href="/tools/pip-settings-review" role="menuitem" @click="closeNavigationMenu">
                     {{ copy.nav.pipSettingsReview }}
                   </a>
-                  <a href="/downloads" role="menuitem" @click="closeNavigationMenu">
+                  <a v-if="canShowDownloads" href="/downloads" role="menuitem" @click="closeNavigationMenu">
                     {{ copy.nav.downloads }}
                   </a>
                 </div>
@@ -401,6 +433,7 @@
         </header>
 
         <a
+          v-if="canShowAgent"
           class="production-agent-fab"
           :href="productionAgentBaseUrl"
           target="_blank"
@@ -598,6 +631,8 @@ import flexImage from '@/assets/dashboard/flex.png'
 import productionsLogo from '@/assets/dashboard/productions-logo.svg'
 import AuthUserMenu from '@/components/AuthUserMenu.vue'
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
+import { hasModule } from '@/scripts/access/permissions'
+import { useAuthStore } from '@/scripts/stores/auth'
 import { settingsApi } from '@/scripts/api'
 import {
   authenticatedFetch,
@@ -617,8 +652,15 @@ const props = withDefaults(defineProps<{ mode?: 'dashboard' | 'downloads' }>(), 
 })
 
 const { locale } = useAppLocale()
+const authStore = useAuthStore()
 const dashboardLocale = computed<DashboardLocale>(() => locale.value === 'en-US' ? 'en' : 'zh')
 const copy = computed(() => dashboardMessages[dashboardLocale.value])
+const canShowProductLine = computed(() => hasModule(authStore.permissions, authStore.user?.role, 'product_line_tests'))
+const canShowVersions = computed(() => hasModule(authStore.permissions, authStore.user?.role, 'versions'))
+const canShowEngineeringChanges = computed(() => hasModule(authStore.permissions, authStore.user?.role, 'engineering_changes'))
+const canShowOnlineTools = computed(() => hasModule(authStore.permissions, authStore.user?.role, 'online_tools'))
+const canShowDownloads = computed(() => hasModule(authStore.permissions, authStore.user?.role, 'downloads'))
+const canShowAgent = computed(() => hasModule(authStore.permissions, authStore.user?.role, 'agent'))
 
 const simulatingEnabled = ref(false)
 const simulatingSaving = ref(false)

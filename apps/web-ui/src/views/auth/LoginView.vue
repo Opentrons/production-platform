@@ -68,6 +68,9 @@
           </button>
         </form>
         <PasswordReset />
+        <p class="login-register-link">
+          <router-link to="/register">{{ t('auth.register.createAccount') }}</router-link>
+        </p>
       </div>
     </section>
   </main>
@@ -89,6 +92,7 @@ import {
   UserRound,
 } from '@lucide/vue'
 import productionsLogo from '@/assets/dashboard/productions-logo.svg'
+import { canAccessPath, defaultPathForRole } from '@/scripts/access/permissions'
 import { useAuthStore } from '@/scripts/stores/auth'
 import { useAppLocale } from '@/i18n'
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
@@ -104,10 +108,13 @@ const showPassword = ref(false)
 const submitting = ref(false)
 const errorMessage = ref('')
 
-function safeRedirect(value: unknown): string {
-  const defaultPath = '/'
-  const path = typeof value === 'string' ? value : defaultPath
-  return path.startsWith('/') && !path.startsWith('//') && path !== '/login' ? path : defaultPath
+function resolvePostLoginPath(value: unknown): string {
+  const fallback = defaultPathForRole(authStore.permissions, authStore.user?.role)
+  const path = typeof value === 'string' ? value : fallback
+  if (!path.startsWith('/') || path.startsWith('//') || path === '/login' || path === '/register') {
+    return fallback
+  }
+  return canAccessPath(authStore.permissions, authStore.user?.role, path) ? path : fallback
 }
 
 async function submit(): Promise<void> {
@@ -116,7 +123,7 @@ async function submit(): Promise<void> {
   errorMessage.value = ''
   try {
     await authStore.login(username.value, password.value)
-    await router.replace(safeRedirect(route.query.redirect))
+    await router.replace(resolvePostLoginPath(route.query.redirect))
   } catch (error) {
     const status = axios.isAxiosError(error) ? error.response?.status : undefined
     // Backend down / Vite proxy miss often surfaces as no response, 404, or gateway errors —
@@ -167,6 +174,8 @@ onMounted(() => usernameInput.value?.focus())
 .login-submit { height: 46px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 6px; background: #087f96; color: #fff; font-size: 13px; font-weight: 750; cursor: pointer; }
 .login-submit:hover:not(:disabled) { background: #066e82; }
 .login-submit:disabled { opacity: .58; cursor: not-allowed; }
+.login-register-link { margin: 18px 0 0; text-align: center; font-size: 13px; }
+.login-register-link a { color: #087f96; text-decoration: none; font-weight: 650; }
 .is-spinning { animation: login-spin 1s linear infinite; }
 @keyframes login-spin { to { transform: rotate(360deg); } }
 @media (max-width: 820px) {

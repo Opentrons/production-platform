@@ -1,4 +1,5 @@
 import { csrfHeaders, rawAuthTransport, refreshSession } from '@/scripts/api/http'
+import type { AccessModule, RolePermissions } from '@/scripts/access/permissions'
 
 export type AuthRole = 'admin' | 'engineer' | 'guest' | 'operator' | 'viewer' | 'device_operator'
 
@@ -20,10 +21,36 @@ export interface AuthStatus {
   user: AuthUser
 }
 
+export interface RegisterAccountPayload {
+  email: string
+  display_name: string
+  role: 'engineer' | 'operator'
+  password: string
+  password_confirm: string
+}
+
+export interface CreateAccountPayload {
+  email: string
+  display_name: string
+  role: 'admin' | 'engineer' | 'operator' | 'guest'
+  password: string
+  password_confirm: string
+}
+
+export interface PermissionsResponse {
+  modules: AccessModule[]
+  roles: string[]
+  permissions: RolePermissions
+  effective?: AccessModule[]
+}
+
 export const authApi = {
   login: (username: string, password: string) =>
     rawAuthTransport.post<AuthSession>('/auth/login', { username, password }),
+  register: (payload: RegisterAccountPayload) =>
+    rawAuthTransport.post<AuthUser>('/auth/register', payload),
   me: () => rawAuthTransport.get<AuthStatus>('/auth/me'),
+  permissions: () => rawAuthTransport.get<PermissionsResponse>('/auth/permissions'),
   refresh: refreshSession,
   logout: () => rawAuthTransport.post<{ success: boolean }>(
     '/auth/logout',

@@ -130,11 +130,14 @@ import { useMessageStore } from '@/scripts/stores/message'
 import { Refresh, DataAnalysis, Setting, Monitor, ArrowLeft, ArrowRight, UploadFilled, Bell, Link as LinkIcon, DocumentChecked, Histogram, Tickets, Memo } from '@element-plus/icons-vue'
 import AuthUserMenu from '@/components/AuthUserMenu.vue'
 import { useAppLocale } from '@/i18n'
+import { useAuthStore } from '@/scripts/stores/auth'
+import { canAccessPath, hasModule } from '@/scripts/access/permissions'
 
 const router = useRouter()
 const route = useRoute()
 const healthStore = useHealthStore()
 const messageStore = useMessageStore()
+const authStore = useAuthStore()
 const { locale, t } = useAppLocale()
 const sidebarCollapsed = ref(false)
 const HEALTH_REFRESH_INTERVAL_MS = 10 * 60 * 1000
@@ -180,7 +183,27 @@ const allMenuItems = computed(() => [
   }
 ])
 
-const menuItems = computed(() => allMenuItems.value)
+const menuItems = computed(() => {
+  const role = authStore.user?.role
+  const permissions = authStore.permissions
+  const canOpenSettings = hasModule(permissions, role, 'system_settings')
+    || hasModule(permissions, role, 'account_management')
+    || hasModule(permissions, role, 'access_permissions')
+  return allMenuItems.value.filter(item => {
+    if (item.path === '/settings') return canOpenSettings
+    if (item.path) return canAccessPath(permissions, role, item.path)
+    if (item.children?.length) {
+      return item.children.some(child => canAccessPath(permissions, role, child.path))
+    }
+    return true
+  }).map(item => {
+    if (!item.children) return item
+    return {
+      ...item,
+      children: item.children.filter(child => canAccessPath(permissions, role, child.path)),
+    }
+  })
+})
 
 const activeMenu = computed(() => {
   const path = route.path
