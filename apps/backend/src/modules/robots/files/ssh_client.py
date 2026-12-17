@@ -231,6 +231,44 @@ class OpentronsSshClient:
             filename = remote_path.rsplit("/", 1)[-1] or "download.bin"
             return filename, content, "application/octet-stream"
 
+    def download_path_to_local(self, remote_path: str, local_path: str) -> dict[str, int]:
+        """Copy a remote file or directory directly to the server filesystem."""
+        from pathlib import Path
+
+        destination = Path(local_path)
+        files = 0
+        bytes_copied = 0
+        with self.connect() as (_client, sftp):
+            try:
+                attrs = sftp.lstat(remote_path)
+            except FileNotFoundError as exc:
+                raise OpentronsSshError(f"Path not found: {remote_path}") from exc
+            if stat.S_ISLNK(attrs.st_mode):
+                raise OpentronsSshError(f"Symbolic links cannot be downloaded: {remote_path}")
+
+            def copy_path(remote: str, local: Path) -> None:
+                nonlocal files, bytes_copied
+                current = sftp.lstat(remote)
+                if stat.S_ISLNK(current.st_mode):
+                    raise OpentronsSshError(f"Symbolic links cannot be downloaded: {remote}")
+                if stat.S_ISDIR(current.st_mode):
+                    local.mkdir(parents=True, exist_ok=True)
+                    for child in sorted(sftp.listdir_attr(remote), key=lambda item: item.filename.lower()):
+                        copy_path(f"{remote.rstrip('/')}/{child.filename}", local / child.filename)
+                    return
+                local.parent.mkdir(parents=True, exist_ok=True)
+                with sftp.open(remote, "rb") as source, local.open("wb") as target:
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        target.write(chunk)
+                        bytes_copied += len(chunk)
+                files += 1
+
+            copy_path(remote_path, destination)
+        return {"files": files, "bytes": bytes_copied}
+
     def download_paths_as_zip(self, remote_paths: list[str], *, root_dir: str) -> bytes:
         selected_paths = self._collapse_nested_paths(remote_paths)
         if not selected_paths:

@@ -1,4 +1,6 @@
 import { API_BASE_URL, createApiClient } from '@/scripts/api/http'
+import type { AgingOt3Device } from '@/scripts/api/agingLive'
+import type { Ot3FileRef } from '@/scripts/modules/aging-validation/folderMatch'
 import type {
   HealthCheckResponse,
   TestDataResponse,
@@ -842,6 +844,11 @@ export const robotApi = {
     api.delete<RobotActionResponse>(`/robots/${ip}/files`, { params: { path } }),
   downloadFile: (ip: string, path: string) =>
     api.get<Blob>(`/robots/${ip}/files/download`, { params: { path }, responseType: 'blob', timeout: 0 }),
+  downloadFileToServer: (ip: string, path: string, localSubfolder = '') =>
+    api.post<RobotActionResponse>(`/robots/${ip}/files/download-to-server`, {
+      path,
+      local_subfolder: localSubfolder,
+    }, { timeout: 0 }),
   listTestingData: (ip: string, path?: string) =>
     api.get<RobotFileListResponse>(`/robots/${ip}/testing-data`, {
       params: path ? { path } : undefined,
@@ -914,6 +921,113 @@ export const robotApi = {
 export const testDataApi = {
   getTestData: (params?: { page?: number; pageSize?: number; testType?: string }) => 
     api.get<TestDataResponse>('/test-data', { params })
+}
+
+export interface GripperPmiLifetimeUploadResponse {
+  success: boolean
+  message: string
+  data: {
+    serial_number: string
+    test_type: string
+    progress: string
+    status: string
+    next_progress: string | null
+    next_start_at: string | null
+    next_end_at?: string | null
+    current_total_cycles: number
+    current_run_cycles: number
+    current_duration_days: number
+    next_run_cycles: number | null
+    next_duration_days: number | null
+    source_sheet: string
+    target_sheet: string
+    target_row: number
+    rows_written: number
+    source_url: string
+  }
+}
+
+export const agingOt3Api = {
+  listFiles: (ip: string, path: string) => api.get<RobotFileListResponse>(`/production/aging-validation/ot3/devices/${ip}/files`, { params: { path }, timeout: 30000 }),
+  downloadFileToServer: (ip: string, path: string, localSubfolder = '') => api.post<RobotActionResponse>(`/production/aging-validation/ot3/devices/${ip}/download`, { path, local_subfolder: localSubfolder }, { timeout: 0 }),
+}
+
+export const gripperPmiLifetimeApi = {
+  getConfig: () => api.get<{ spreadsheet_id: string; url: string }>('/production/aging-validation/gripper-pmi-lifetime/config'),
+  listFolders: (path = '') => api.get<{ path: string; folders: Array<{ name: string; path: string }> }>('/production/aging-validation/gripper-pmi-lifetime/folders', { params: { path } }),
+  scanFolder: (path: string) => api.get<{ path: string; files: Array<{ name: string; relative_path: string; size: number; modified_ns: string }> }>('/production/aging-validation/gripper-pmi-lifetime/folder-files', { params: { path }, timeout: 60000 }),
+  listOt3Devices: () => api.get<AgingOt3Device[]>('/production/aging-validation/gripper-pmi-lifetime/ot3-devices'),
+  listOt3Folders: (ip: string, path: string) => api.get<{ path: string; folders: Array<{ name: string; path: string }> }>('/production/aging-validation/gripper-pmi-lifetime/ot3-folders', { params: { ip, path }, timeout: 30000 }),
+  scanOt3Folder: (ip: string, path: string) => api.get<{ path: string; files: Array<Omit<Ot3FileRef, 'ip'> & { name: string }> }>('/production/aging-validation/gripper-pmi-lifetime/ot3-folder-files', { params: { ip, path, all_csv: true }, timeout: 120000 }),
+  reviewUploads: (targets: LifetimeReviewTarget[]) => api.post<LifetimeUploadReview[]>('/production/aging-validation/gripper-pmi-lifetime/upload-review', { targets }, { timeout: 120000 }),
+  listUploads: () => api.get<LifetimeUploadHistory[]>('/production/aging-validation/gripper-pmi-lifetime/upload-jobs', { timeout: 15000 }),
+  startUpload: (payload: LifetimeUploadPayload, requestKey: string) => {
+    const review = { review_token: payload.reviewToken, allow_unverified: payload.allowUnverified, direct_life: payload.directLife }
+    if (payload.ot3File) return api.post<LifetimeUploadJob>('/production/aging-validation/gripper-pmi-lifetime/ot3-upload-jobs', {
+      ...payload.ot3File, ...review, serial_number: payload.serialNumber, test_type: payload.testType, progress: payload.progress,
+      mode: payload.mode, next_start_at: payload.nextStartAt || '', request_key: requestKey,
+    }, { timeout: 30000 })
+    if (payload.serverFile) return api.post<LifetimeUploadJob>('/production/aging-validation/gripper-pmi-lifetime/folder-upload-jobs', {
+      ...payload.serverFile, ...review, serial_number: payload.serialNumber, test_type: payload.testType, progress: payload.progress,
+      mode: payload.mode, next_start_at: payload.nextStartAt || '', request_key: requestKey,
+    }, { timeout: 30000 })
+    if (!payload.configFile) throw new Error('No upload file')
+    const form = new FormData()
+    form.append('config_file', payload.configFile)
+    form.append('serial_number', payload.serialNumber)
+    form.append('test_type', payload.testType)
+    form.append('progress', payload.progress)
+    form.append('mode', payload.mode)
+    form.append('next_start_at', payload.nextStartAt || '')
+    form.append('request_key', requestKey)
+    if (payload.directLife) form.append('direct_life', 'true')
+    if (payload.reviewToken) form.append('review_token', payload.reviewToken)
+    if (payload.allowUnverified) form.append('allow_unverified', 'true')
+    return api.post<LifetimeUploadJob>('/production/aging-validation/gripper-pmi-lifetime/upload-jobs', form, { timeout: 120000 })
+  },
+  getUpload: (id: string) => api.get<LifetimeUploadJob>(`/production/aging-validation/gripper-pmi-lifetime/upload-jobs/${id}`, { timeout: 15000 }),
+  retryUpload: (id: string) => api.post<LifetimeUploadJob>(`/production/aging-validation/gripper-pmi-lifetime/upload-jobs/${id}/retry`, {}, { timeout: 15000 }),
+  uploadConfig: (payload: {
+    configFile: File
+    serialNumber: string
+    testType: string
+    progress: string
+    mode: string
+    nextStartAt?: string
+  }) => {
+    const formData = new FormData()
+    formData.append('config_file', payload.configFile)
+    formData.append('serial_number', payload.serialNumber)
+    formData.append('test_type', payload.testType)
+    formData.append('progress', payload.progress)
+    formData.append('mode', payload.mode)
+    formData.append('next_start_at', payload.nextStartAt || '')
+    return api.post<GripperPmiLifetimeUploadResponse>('/production/aging-validation/gripper-pmi-lifetime/upload', formData, {
+      timeout: 0,
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+}
+
+export interface LifetimeUploadPayload {
+  configFile?: File; serverFile?: { relative_path: string; size: number; modified_ns: string }; ot3File?: Ot3FileRef
+  serialNumber: string; testType: string; progress: string; mode: string; nextStartAt?: string
+  directLife?: boolean; reviewToken?: string; allowUnverified?: boolean
+}
+export interface LifetimeReviewTarget {
+  serial_number: string; test_type: string; progress: string; ot3_file?: Ot3FileRef
+}
+export interface LifetimeUploadReview {
+  source_sheet: string; occupied: boolean; previous_file: string | null; previous_run: string | null
+  review_token: string; completion: 'verified' | 'running' | 'invalid' | 'unverified' | 'measurement'; cycles?: number | null
+}
+export interface LifetimeUploadJob {
+  id: string; status: 'queued' | 'uploading' | 'success' | 'error'; rows_written: number; total_rows: number
+  error: string; result: GripperPmiLifetimeUploadResponse['data'] | null
+  phase?: '' | 'reading_ot3' | 'validating' | 'writing' | 'review_required'
+}
+export interface LifetimeUploadHistory extends Omit<LifetimeUploadJob, 'result'> {
+  filename: string; serial_number: string; progress: string; test_type: string; updated_at: number; source_ip: string | null
 }
 
 export const messageApi = {

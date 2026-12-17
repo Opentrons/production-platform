@@ -60,6 +60,11 @@ from modules.test_failures.scheduler import (
     stop_test_failure_scheduler,
 )
 from modules.test_failures.report_links import stop_report_link_service
+from modules.aging_validation.live_progress import start_live_monitor, stop_live_monitor
+from modules.aging_validation.automation import automation
+from modules.ot3_pmi.monitor import pmi_monitor
+from modules.pipette_aging.monitor import pipette_monitor
+from modules.ot3_pmi.automation import pmi_automation
 
 
 logger = get_logger(__name__)
@@ -148,8 +153,18 @@ async def lifespan(_: FastAPI):
 
     try:
         start_test_failure_scheduler()
+        start_live_monitor()
+        pmi_monitor().start()
+        pipette_monitor().start()
+        pmi_automation().start()
+        automation().start()
         yield
     finally:
+        pipette_monitor().stop()
+        pmi_monitor().stop()
+        pmi_automation().stop()
+        automation().stop()
+        stop_live_monitor()
         supplementary_material_sync_scheduler.stop()
         stop_test_failure_scheduler()
         stop_report_link_service()

@@ -95,3 +95,9 @@ $WT/
 # Local defect knowledge database and downloaded model cache
 apps/backend/data/defect-search/
 apps/backend/data/test-failure-reports/
+
+# Local aging test data and diagnostic exports
+apps/backend/data/LifetimeTestData/
+apps/backend/data/*.sqlite3-shm
+apps/backend/data/*.sqlite3-wal
+work/diagnostics/
