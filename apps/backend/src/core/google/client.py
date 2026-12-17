@@ -286,6 +286,17 @@ class GoogleDriver:
         values: list[str],
     ) -> int:
         """Write a complete row at a specific 1-based sheet row."""
+        sheet = next((item for item in self.get_sheet_metadata(spreadsheet_id) if item.get("title") == sheet_title), None)
+        if not sheet or not sheet.get("gridProperties", {}).get("rowCount"):
+            raise GoogleDriverError(f"无法确认 Google 总表行数: {sheet_title}")
+        capacity = sheet["gridProperties"]["rowCount"]
+        if row > capacity:
+            self._execute(lambda: self._sheets_service.spreadsheets().batchUpdate(
+                spreadsheetId=spreadsheet_id,
+                body={"requests": [{"appendDimension": {
+                    "sheetId": sheet["sheetId"], "dimension": "ROWS", "length": row - capacity,
+                }}]},
+            ))
         self._execute(lambda: self._sheets_service.spreadsheets().values().update(
             spreadsheetId=spreadsheet_id,
             range=f"{self._quote_sheet_title(sheet_title)}!A{row}:L{row}",

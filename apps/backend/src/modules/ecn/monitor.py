@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import re
 import threading
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-import core.config as setting
+from core.logging import get_logger
 from core.persistence import get_message_database
+from modules.ecn.definition import normalize_ecn_number
 from modules.ecn.models import EcnRecord
 from modules.ecn.service import EcnService
 
+
+logger = get_logger(__name__)
 
 SCAN_ITEMS = (
     "sync", "count", "sequence", "missing_ipqc", "master_links",
@@ -50,6 +52,7 @@ class EcnMonitorService:
         return {
             "enabled": bool(item.get("enabled", False)),
             "interval_minutes": max(5, int(item.get("interval_minutes", 1440))),
+            "scan_limit": item.get("scan_limit", 0),
             "scan_items": [x for x in item.get("scan_items", list(SCAN_ITEMS)) if x in SCAN_ITEMS],
             "updated_at": item.get("updated_at"),
             "last_run_at": item.get("last_run_at"),
@@ -61,6 +64,7 @@ class EcnMonitorService:
         self.settings.update_one({"_id": "default"}, {"$set": {
             "enabled": bool(payload.get("enabled", False)),
             "interval_minutes": interval, "scan_items": items,
+            "scan_limit": payload.get("scan_limit", 0),
             "updated_at": datetime.now(timezone.utc),
         }}, upsert=True)
         return self.get_settings()
@@ -69,6 +73,18 @@ class EcnMonitorService:
     def _number(record: EcnRecord) -> int | None:
         match = _NUMBER_RE.search(record.ecn_number or record.form_number)
         return int(match.group()) if match else None
+
+    @staticmethod
+    def _ecn_key(record: EcnRecord) -> tuple[int, ...]:
+        number = record.ecn_number or normalize_ecn_number(record.form_number)
+        return tuple(map(int, _NUMBER_RE.findall(number)))
+
+    @classmethod
+    def _index_numbers(cls, records: list[EcnRecord]) -> dict[tuple[int, ...], str]:
+        return {
+            key: record.ecn_number or normalize_ecn_number(record.form_number)
+            for record in records if (key := cls._ecn_key(record))
+        }
 
     @staticmethod
     def _date(record: EcnRecord) -> datetime | None:
@@ -103,6 +119,7 @@ class EcnMonitorService:
         logs.append(event)
 
     def scan(self, scan_items: list[str] | None = None, trigger: str = "manual") -> dict[str, Any]:
+        scan_limit = self.get_settings()["scan_limit"]
         selected = [x for x in (list(SCAN_ITEMS) if scan_items is None else scan_items) if x in SCAN_ITEMS]
         # A consistency scan always starts by bringing both source tables up to date.
         if "sync" not in selected:
@@ -134,10 +151,27 @@ class EcnMonitorService:
         ipqc = self.ecn_service.repository.master_records("ipqc")
         eng_nums = {n for r in eng if (n := self._number(r)) is not None}
         ipqc_nums = {n for r in ipqc if (n := self._number(r)) is not None}
+        if scan_limit:
+            latest = set(sorted(eng_nums | ipqc_nums, reverse=True)[:scan_limit])
+            eng = [record for record in eng if self._number(record) in latest]
+            ipqc = [record for record in ipqc if self._number(record) in latest]
+            eng_nums &= latest
+            ipqc_nums &= latest
         self._log(process_logs, "load", "读取扫描数据", "success", f"已读取 ENG {len(eng)} 条、IPQC {len(ipqc)} 条，提取 ECN 编号 {len(eng_nums)} / {len(ipqc_nums)}")
+        if "count" in selected or "missing_ipqc" in selected:
+            ipqc_index = self._index_numbers(ipqc)
         if "count" in selected:
-            count_issue = self._detail("count", f"ENG {len(eng)} 条，IPQC {len(ipqc)} 条", count_eng=len(eng), count_ipqc=len(ipqc))
-            if len(eng) != len(ipqc):
+            eng_index = self._index_numbers(eng)
+            missing_ipqc = [eng_index[key] for key in sorted(eng_index.keys() - ipqc_index.keys(), reverse=True)]
+            missing_eng = [ipqc_index[key] for key in sorted(ipqc_index.keys() - eng_index.keys(), reverse=True)]
+            if len(eng) != len(ipqc) or missing_ipqc or missing_eng:
+                count_issue = self._detail(
+                    "count", f"ENG {len(eng)} 条，IPQC {len(ipqc)} 条，IPQC 缺少 {len(missing_ipqc)} 个编号，ENG 缺少 {len(missing_eng)} 个编号",
+                    count_eng=len(eng), count_ipqc=len(ipqc),
+                    missing_ipqc=missing_ipqc, missing_eng=missing_eng,
+                    unmatched_rows_eng=len(eng) - len(eng_index),
+                    unmatched_rows_ipqc=len(ipqc) - len(ipqc_index),
+                )
                 details.append(count_issue)
                 self._log(process_logs, "count", "核对 ENG / IPQC 数量", "warning", count_issue["message"], checked_count=len(eng) + len(ipqc), issues=[count_issue])
             else:
@@ -158,8 +192,8 @@ class EcnMonitorService:
         if "missing_ipqc" in selected:
             missing_issues: list[dict[str, Any]] = []
             for record in eng:
-                number = self._number(record)
-                if number is not None and number not in ipqc_nums:
+                key = self._ecn_key(record)
+                if key and key not in ipqc_index:
                     age = datetime.now(timezone.utc) - (self._date(record) or datetime.now(timezone.utc))
                     issue = self._detail("missing_ipqc", f"IPQC 缺少 {record.ecn_number}，已拖延 {max(0, age.days)} 天", record, delay_days=max(0, age.days))
                     details.append(issue); missing_issues.append(issue)
@@ -199,6 +233,7 @@ class EcnMonitorService:
             process_logs[0]["message"] = f"扫描已启动，随后完成 {len(selected)} 个扫描项目"
         self._log(process_logs, "complete", "扫描完成", final_status, f"共完成 {len(selected)} 个扫描项目，发现 {len(details)} 项告警", alert_count=len(details))
         result = {"_id": uuid4().hex, "scan_date": finished.date().isoformat(), "scanned_at": finished, "started_at": started, "finished_at": finished, "trigger": trigger, "selected_items": selected, "sync_records": sync_records, "process": process + [f"扫描完成，发现 {len(details)} 项告警"], "process_logs": process_logs, "total_alerts": len(details), "categories": grouped}
+        result["scan_limit"] = scan_limit
         self.results.insert_one(result)
         self.settings.update_one({"_id": "default"}, {"$set": {"last_run_at": finished}}, upsert=True)
         result["id"] = str(result.pop("_id", ""))
@@ -218,11 +253,12 @@ class EcnMonitorService:
         while not self._stop.wait(30):
             try:
                 config = self.get_settings()
-                if not config["enabled"]: continue
+                if not config["enabled"]:
+                    continue
                 last = config.get("last_run_at")
+                if last is not None and last.tzinfo is None:
+                    last = last.replace(tzinfo=timezone.utc)
                 if not last or datetime.now(timezone.utc) - last >= timedelta(minutes=config["interval_minutes"]):
                     self.scan(config["scan_items"], "scheduled")
             except Exception:
-                # A transient MongoDB outage must not permanently kill the
-                # scheduler thread; the next poll will retry.
-                continue
+                logger.exception("ECN 自动扫描失败，将在下一次轮询时重试")

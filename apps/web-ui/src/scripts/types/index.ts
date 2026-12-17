@@ -200,9 +200,11 @@ export interface EcnSyncCheckResponse {
   source_url: string
 }
 
+export type EcnScanLimit = 0 | 10 | 50 | 100 | 200
 export interface EcnMonitorSettings {
   enabled: boolean
   interval_minutes: number
+  scan_limit: EcnScanLimit
   scan_items: string[]
   updated_at?: string | null
   last_run_at?: string | null
@@ -220,6 +222,7 @@ export interface EcnRiskScanLog {
   details?: Record<string, any>
 }
 export interface EcnRiskScanResult {
+  scan_limit: EcnScanLimit
   id: string; scan_date: string; scanned_at: string; started_at: string; finished_at: string
   trigger: string; selected_items: string[]; sync_records: Record<string, any>[]
   process: string[]; process_logs?: EcnRiskScanLog[]; total_alerts: number; categories: EcnRiskScanCategory[]

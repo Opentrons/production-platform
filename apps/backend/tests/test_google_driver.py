@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import Mock
 
 from core.config import GOOGLE_TOKEN_PATH, TOKEN_PATH
 from core.google.client import GoogleDriver
@@ -6,6 +7,24 @@ from core.google.client import GoogleDriver
 
 def test_information_google_client_reuses_upload_account_token() -> None:
     assert GOOGLE_TOKEN_PATH == Path(TOKEN_PATH)
+
+
+def test_write_spreadsheet_row_expands_only_when_target_is_outside_grid() -> None:
+    driver = GoogleDriver(allow_interactive_auth=False)
+    driver._sheets_service = Mock()
+    driver._execute = lambda factory: factory().execute()
+    driver.get_sheet_metadata = Mock(return_value=[
+        {"sheetId": 4, "title": "ECN Records", "gridProperties": {"rowCount": 993}},
+    ])
+    sheets = driver._sheets_service.spreadsheets.return_value
+    driver.write_spreadsheet_row("master", "ECN Records", 597, [""] * 12)
+    sheets.batchUpdate.assert_not_called()
+    driver.write_spreadsheet_row("master", "ECN Records", 994, [""] * 12)
+    sheets.batchUpdate.assert_called_once_with(
+        spreadsheetId="master",
+        body={"requests": [{"appendDimension": {"sheetId": 4, "dimension": "ROWS", "length": 1}}]},
+    )
+    assert sheets.values.return_value.update.call_args.kwargs["range"] == "'ECN Records'!A994:L994"
 
 
 def test_parse_drive_file_id_from_supported_urls() -> None:

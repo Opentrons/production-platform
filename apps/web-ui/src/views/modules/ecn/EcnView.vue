@@ -11,18 +11,23 @@
             <ExternalLink :size="17" aria-hidden="true" />
             {{ t('ecn.openMaster') }}
           </a>
-          <button class="secondary-button" type="button" :disabled="checkingSync" @click="checkSync">
-            <RefreshCw :size="17" :class="{ spinning: checkingSync }" aria-hidden="true" />
-            {{ t('ecn.checkSync') }}
+          <button class="secondary-button" type="button" :disabled="syncing || loading" :aria-busy="syncing" @click="refreshRecords">
+            <RefreshCw :size="17" :class="{ spinning: syncing }" aria-hidden="true" />
+            {{ syncing ? t('ecn.syncing') : t('common.actions.refresh') }}
           </button>
-          <button class="primary-button" type="button" :disabled="activeTable === 'ipqc' || !nextEcnNumber" @click="openCreateDialog">
+          <button class="primary-button" type="button" :disabled="activeTable === 'ipqc' || !nextEcnNumber || syncing || loading" @click="openCreateDialog">
             <Plus :size="18" aria-hidden="true" />
             {{ t('ecn.create.action') }}
           </button>
         </div>
       </header>
 
-      <p v-if="notice" class="notice" :class="`is-${notice.type}`" role="status">{{ notice.message }}</p>
+      <div v-if="notice" class="notice" :class="`is-${notice.type}`">
+        <span role="status">{{ notice.message }}</span>
+        <button class="notice-close" type="button" :aria-label="t('common.actions.close')" @click="notice = null">
+          <X :size="18" aria-hidden="true" />
+        </button>
+      </div>
 
       <nav class="ecn-tabs" role="tablist" :aria-label="t('ecn.tabs.label')">
         <button type="button" role="tab" :aria-selected="activeView === 'monitor'" :class="{ 'is-active': activeView === 'monitor' }" @click="switchView('monitor')">{{ t('ecn.tabs.monitor') }}</button>
@@ -31,7 +36,7 @@
       </nav>
 
       <section v-if="activeView !== 'monitor' && syncStatus" class="sync-panel" :class="{ 'is-synced': syncStatus.in_sync }">
-        <div>
+        <div role="status">
           <strong>{{ syncStatus.in_sync ? t('ecn.sync.syncedTitle') : t('ecn.sync.unsyncedTitle') }}</strong>
           <p>{{ t('ecn.sync.counts', { google: syncStatus.google_total, mongo: syncStatus.mongodb_total }) }}</p>
         </div>
@@ -39,16 +44,45 @@
           <span>{{ t('ecn.sync.missing', { count: syncStatus.missing_count }) }}</span>
           <span>{{ t('ecn.sync.extra', { count: syncStatus.extra_count }) }}</span>
           <span>{{ t('ecn.sync.changed', { count: syncStatus.changed_count }) }}</span>
-          <button class="primary-button sync-now-button" type="button" :disabled="syncing" @click="syncMongo">
-            <RefreshCw :size="15" :class="{ spinning: syncing }" aria-hidden="true" />
-            {{ syncing ? t('ecn.syncing') : t('ecn.syncNow') }}
-          </button>
         </div>
+        <button class="notice-close" type="button" :aria-label="t('common.actions.close')" @click="syncStatus = null">
+          <X :size="18" aria-hidden="true" />
+        </button>
       </section>
 
       <section v-if="activeView !== 'monitor'" class="records-card" aria-labelledby="ecn-records-title">
         <header class="records-toolbar">
-          <div><h2 id="ecn-records-title">{{ t('ecn.table.title') }}</h2><p>{{ t('ecn.table.description') }}</p></div>
+          <div>
+            <div class="records-title">
+              <h2 id="ecn-records-title">{{ t('ecn.table.title') }}</h2>
+              <label v-if="activeTable === 'ipqc'" class="status-filter">
+                {{ t('ecn.ipqc.columns.status') }}
+                <select v-model="statusFilter" :aria-label="t('ecn.table.statusFilter')" @change="applyStatusFilter">
+                  <option value="">{{ t('ecn.table.allStatuses') }}</option>
+                  <option v-for="option in statusOptions" :key="option" :value="option">{{ option }}</option>
+                </select>
+              </label>
+              <el-popover v-if="activeTable === 'ipqc'" trigger="click" placement="bottom-start" :width="230">
+                <template #reference>
+                  <button type="button" class="secondary-button column-button">
+                    <Columns3 :size="16" aria-hidden="true" />
+                    {{ t('ecn.columnPicker.title') }}
+                  </button>
+                </template>
+                <div class="column-picker" role="group" :aria-label="t('ecn.columnPicker.title')">
+                  <label v-for="column in optionalIpqcColumns" :key="column.key">
+                    <input v-model="selectedIpqcColumns" type="checkbox" :value="column.key" />
+                    {{ t(column.label) }}
+                  </label>
+                  <div class="column-actions">
+                    <button type="button" @click="selectedIpqcColumns = optionalIpqcKeys.slice()">{{ t('ecn.columnPicker.showAll') }}</button>
+                    <button type="button" @click="selectedIpqcColumns = []">{{ t('ecn.columnPicker.hideAll') }}</button>
+                  </div>
+                </div>
+              </el-popover>
+            </div>
+            <p>{{ t('ecn.table.description') }}</p>
+          </div>
           <form class="search-form" @submit.prevent="applySearch">
             <Search :size="17" aria-hidden="true" />
             <input v-model="searchDraft" type="search" :placeholder="t('ecn.searchPlaceholder')" />
@@ -56,7 +90,7 @@
           </form>
         </header>
 
-        <div v-if="loading" class="state-box"><RefreshCw class="spinning" :size="24" /><span>{{ t('ecn.loading') }}</span></div>
+        <div v-if="loading && !syncing" class="state-box" role="status"><RefreshCw class="spinning" :size="24" /><span>{{ t('ecn.loading') }}</span></div>
         <div v-else-if="loadError" class="state-box is-error" role="alert">
           <TriangleAlert :size="24" /><strong>{{ t('ecn.loadFailed') }}</strong><span>{{ loadError }}</span>
           <button type="button" @click="loadRecords">{{ t('common.actions.retry') }}</button>
@@ -91,10 +125,14 @@
           </table>
         </div>
         <div v-else class="table-scroll">
-          <table class="ipqc-table">
-            <thead><tr><th v-for="column in ipqcColumns" :key="column.key"><span v-if="column.key !== 'status'">{{ t(column.label) }}</span><span v-else class="status-header"><span>{{ t(column.label) }}</span><select v-model="statusFilter" :aria-label="t('ecn.table.statusFilter')" @change="applyStatusFilter"><option value="">{{ t('ecn.table.allStatuses') }}</option><option v-for="option in statusOptions" :key="option" :value="option">{{ option }}</option></select></span></th><th>{{ t('ecn.table.actions') }}</th></tr></thead>
+          <table class="ipqc-table" :style="{ width: ipqcTableWidth + 'px' }">
+            <colgroup>
+              <col v-for="column in visibleIpqcColumns" :key="column.key" :style="{ width: column.width + 'px' }" />
+              <col :style="{ width: actionColumnWidth + 'px' }" />
+            </colgroup>
+            <thead><tr><th v-for="column in visibleIpqcColumns" :key="column.key">{{ t(column.label) }}</th><th>{{ t('ecn.table.actions') }}</th></tr></thead>
             <tbody><tr v-for="record in records" :key="record.id">
-              <td v-for="column in ipqcColumns" :key="column.key">{{ ipqcValue(record, column.key) || '—' }}</td>
+              <td v-for="column in visibleIpqcColumns" :key="column.key">{{ ipqcValue(record, column.key) || '—' }}</td>
               <td><button class="record-menu-trigger" type="button" :aria-label="t('ecn.table.more')" @click="toggleMenu(record, $event)"><Ellipsis :size="20" aria-hidden="true" /></button></td>
             </tr></tbody>
           </table>
@@ -119,7 +157,7 @@
         <header class="records-toolbar monitor-toolbar">
           <div><h2 id="ecn-monitor-title">{{ t('ecn.monitor.title') }}</h2><p>{{ t('ecn.monitor.description') }}</p></div>
           <div class="heading-actions">
-            <button class="secondary-button" type="button" @click="monitorSettingsOpen = true">{{ t('ecn.monitor.settings') }}</button>
+            <button class="secondary-button" type="button" :disabled="monitorLoading || monitorSettingsSaving" @click="openMonitorSettings">{{ t('ecn.monitor.settings') }}</button>
             <button class="primary-button" type="button" :disabled="monitorRunning" @click="runMonitorScan">
               <RefreshCw :size="17" :class="{ spinning: monitorRunning }" />
               {{ monitorRunning ? t('ecn.monitor.scanning') : t('ecn.monitor.run') }}
@@ -132,13 +170,48 @@
         <div v-else-if="monitorLoading" class="state-box"><RefreshCw class="spinning" :size="24" /><span>{{ t('ecn.monitor.loading') }}</span></div>
         <div v-for="result in monitorResults" :key="result.id" class="monitor-day">
           <button class="monitor-day-header" type="button" @click="toggleMonitorDay(result.id)">
-            <span><strong>{{ result.scan_date }}</strong><small>{{ result.trigger === 'scheduled' ? t('ecn.monitor.scheduled') : t('ecn.monitor.manual') }} · {{ formatMonitorDate(result.scanned_at) }}</small></span>
+            <span><strong>{{ result.scan_date }}</strong><small>{{ result.trigger === 'scheduled' ? t('ecn.monitor.scheduled') : t('ecn.monitor.manual') }} · {{ formatMonitorDate(result.scanned_at) }} · {{ scanRangeLabel(result.scan_limit) }}</small></span>
             <span class="monitor-summary"><b :class="{ 'has-alerts': result.total_alerts > 0 }">{{ result.total_alerts }}</b>{{ t('ecn.monitor.alerts') }}<span>{{ monitorOpen[result.id] ? t('ecn.monitor.collapse') : t('ecn.monitor.expand') }}</span></span>
           </button>
           <div v-if="monitorOpen[result.id]" class="monitor-day-body">
             <details class="monitor-process"><summary>{{ t('ecn.monitor.process', { count: monitorLogs(result).length }) }}</summary><div class="monitor-checklist"><div v-for="item in monitorChecklist(result)" :key="item.key" class="monitor-check-item" :class="`is-${item.status}`"><CircleCheck v-if="item.status === 'success'" :size="18" /><X v-else-if="item.status === 'warning' || item.status === 'error'" :size="18" /><span v-else class="monitor-check-dash">—</span><div><strong>{{ t(item.labelKey) }}</strong><small>{{ item.message }}</small></div></div></div><div class="monitor-log-list"><article v-for="(log, index) in monitorLogs(result)" :key="`${log.at}-${index}`" class="monitor-log" :class="`is-${log.status}`"><header><span class="monitor-log-status">{{ t(`ecn.monitor.status.${log.status}`) }}</span><strong>{{ log.title }}</strong><time>{{ formatMonitorDate(log.at) }}</time></header><p>{{ log.message }}</p><small v-if="log.checked_count !== null && log.checked_count !== undefined">{{ t('ecn.monitor.checkedCount', { count: log.checked_count }) }}</small><details v-if="monitorLogIssues(log).length" class="monitor-log-details"><summary>{{ t('ecn.monitor.problemDetails', { count: monitorLogIssues(log).length }) }}</summary><ul class="monitor-log-issues"><li v-for="(issue, issueIndex) in monitorLogIssues(log)" :key="`${issue.message}-${issueIndex}`">{{ issue.message }}</li></ul></details><details v-if="log.details?.missing_records?.length" class="monitor-log-details"><summary>{{ t('ecn.monitor.syncMissing') }}</summary><div class="monitor-log-data">{{ monitorRecordNumbers(log.details.missing_records) }}</div></details><details v-if="log.details?.extra_records?.length" class="monitor-log-details"><summary>{{ t('ecn.monitor.syncExtra') }}</summary><div class="monitor-log-data">{{ monitorRecordNumbers(log.details.extra_records) }}</div></details><details v-if="log.details?.changed_records?.length" class="monitor-log-details"><summary>{{ t('ecn.monitor.syncChanged') }}</summary><div class="monitor-log-data">{{ monitorRecordNumbers(log.details.changed_records) }}</div></details></article></div></details>
             <div v-if="!result.categories.length" class="monitor-ok"><CircleCheck :size="17" />{{ t('ecn.monitor.noAlerts') }}</div>
-            <details v-for="group in monitorAlertGroups(result)" :key="group.category" class="monitor-alert-group" :class="{ 'is-safe': group.count === 0, 'is-alert': group.count > 0 }"><summary><CircleCheck v-if="group.count === 0" :size="17" /><X v-else :size="17" /><span>{{ monitorCategoryLabels[group.category] ? t(monitorCategoryLabels[group.category]) : group.category }}</span><b>{{ group.count }}</b></summary><div v-for="item in group.details" :key="`${item.message}-${item.ecn_number || ''}`" class="monitor-alert-row"><strong>{{ item.ecn_number || t('ecn.monitor.dataset') }}</strong><span>{{ item.message }}</span></div></details>
+            <details v-for="group in monitorAlertGroups(result)" :key="group.category" class="monitor-alert-group" :class="{ 'is-safe': group.count === 0, 'is-alert': group.count > 0 }">
+              <summary>
+                <CircleCheck v-if="group.count === 0" :size="17" /><X v-else :size="17" />
+                <span>{{ monitorCategoryLabels[group.category] ? t(monitorCategoryLabels[group.category]) : group.category }}</span>
+                <el-tooltip v-if="monitorCategoryLabels[group.category]"
+                  :content="t(`ecn.monitor.help.${group.category}`)" :trigger="['hover', 'focus']"
+                  placement="top" :popper-style="{ maxWidth: 'min(320px, 80vw)', lineHeight: '1.6' }">
+                  <button type="button" class="monitor-help" :aria-label="t(monitorCategoryLabels[group.category])" @click.stop.prevent>?</button>
+                </el-tooltip>
+                <b>{{ group.count }}</b>
+              </summary>
+              <template v-if="group.category === 'count' && group.details.length">
+                <div class="count-comparison">
+                  <strong>{{ t('ecn.monitor.comparison.totals', { eng: group.details[0].count_eng, ipqc: group.details[0].count_ipqc }) }}</strong>
+                  <div class="count-sides">
+                    <div v-for="side in comparisonSides(result, group.details[0])" :key="side.missing" class="count-side">
+                      <strong>{{ t('ecn.monitor.comparison.missing', { source: side.source, missing: side.missing }) }}</strong>
+                      <b v-if="side.numbers">{{ side.numbers.length }}</b>
+                      <p v-if="!side.numbers">{{ t('ecn.monitor.comparison.unavailable') }}</p>
+                      <p v-else-if="!side.numbers.length">{{ t('ecn.monitor.comparison.none') }}</p>
+                      <ul v-else>
+                        <li v-for="number in side.numbers" :key="number">{{ number }}</li>
+                      </ul>
+                    </div>
+                  </div>
+                  <small v-if="group.details[0].unmatched_rows_eng || group.details[0].unmatched_rows_ipqc">
+                    {{ t('ecn.monitor.comparison.extraRows', { eng: group.details[0].unmatched_rows_eng, ipqc: group.details[0].unmatched_rows_ipqc }) }}
+                  </small>
+                </div>
+              </template>
+              <template v-else>
+                <div v-for="item in group.details" :key="`${item.message}-${item.ecn_number || ''}`" class="monitor-alert-row">
+                  <strong>{{ item.ecn_number || t('ecn.monitor.dataset') }}</strong><span>{{ item.message }}</span>
+                </div>
+              </template>
+            </details>
           </div>
         </div>
       </section>
@@ -210,9 +283,16 @@
         <button class="dialog-close" type="button" :aria-label="t('common.actions.close')" @click="monitorSettingsOpen = false"><X :size="20" /></button>
         <h2 id="ecn-monitor-settings-title">{{ t('ecn.monitor.settingsTitle') }}</h2>
         <p class="dialog-description">{{ t('ecn.monitor.settingsDescription') }}</p>
-        <label><span>{{ t('ecn.monitor.frequency') }}</span><input v-model.number="monitorSettings.interval_minutes" type="number" min="5" max="10080" /></label>
-        <label class="monitor-checkbox"><input v-model="monitorSettings.enabled" type="checkbox" /><span>{{ t('ecn.monitor.enable') }}</span></label>
-        <fieldset class="monitor-scan-items"><legend>{{ t('ecn.monitor.scanItems') }}</legend><label v-for="item in monitorScanItems" :key="item.key" class="monitor-checkbox"><input v-model="monitorSettings.scan_items" type="checkbox" :value="item.key" /><span>{{ t(item.labelKey) }}</span></label></fieldset>
+        <label>
+          <span>{{ t('ecn.monitor.range') }}</span>
+          <select v-model="monitorDraft.scan_limit" aria-describedby="ecn-range-hint">
+            <option v-for="limit in scanLimits" :key="limit" :value="limit">{{ scanRangeLabel(limit) }}</option>
+          </select>
+          <small id="ecn-range-hint">{{ t('ecn.monitor.rangeHint') }}</small>
+        </label>
+        <label><span>{{ t('ecn.monitor.frequency') }}</span><input v-model.number="monitorDraft.interval_minutes" type="number" min="5" max="10080" /></label>
+        <label class="monitor-checkbox"><input v-model="monitorDraft.enabled" type="checkbox" /><span>{{ t('ecn.monitor.enable') }}</span></label>
+        <fieldset class="monitor-scan-items"><legend>{{ t('ecn.monitor.scanItems') }}</legend><label v-for="item in monitorScanItems" :key="item.key" class="monitor-checkbox"><input v-model="monitorDraft.scan_items" type="checkbox" :value="item.key" /><span>{{ t(item.labelKey) }}</span></label></fieldset>
         <p v-if="monitorSettingsError" class="form-error" role="alert">{{ monitorSettingsError }}</p>
         <div class="dialog-actions"><button class="secondary-button" type="button" @click="monitorSettingsOpen = false">{{ t('common.actions.cancel') }}</button><button class="primary-button" type="button" :disabled="monitorSettingsSaving" @click="saveMonitorSettings">{{ monitorSettingsSaving ? t('common.actions.saving') : t('common.actions.save') }}</button></div>
       </section>
@@ -221,8 +301,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { ArrowDown, ArrowRight, ArrowUp, CircleCheck, Ellipsis, ExternalLink, FileSpreadsheet, Plus, RefreshCw, Search, TriangleAlert, X } from '@lucide/vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { ArrowDown, ArrowRight, ArrowUp, CircleCheck, Columns3, Ellipsis, ExternalLink, FileSpreadsheet, Plus, RefreshCw, Search, TriangleAlert, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { ecnApi } from '@/scripts/api'
 import type { EcnCreatePayload, EcnCreateResponse, EcnMonitorSettings, EcnRecord, EcnRiskScanLog, EcnRiskScanResult, EcnSyncCheckResponse, EcnUpdatePayload } from '@/scripts/types'
@@ -231,14 +311,44 @@ const { t } = useI18n()
 const activeTable = ref<'eng' | 'ipqc'>('eng')
 const activeView = ref<'records' | 'monitor'>('monitor')
 const ipqcColumns = [
-  { key: 'ecn_number', label: 'ecn.ipqc.columns.number' }, { key: 'product_name', label: 'ecn.ipqc.columns.product' },
-  { key: 'issuer', label: 'ecn.ipqc.columns.issuer' }, { key: 'change_date', label: 'ecn.ipqc.columns.date' },
-  { key: 'category', label: 'ecn.ipqc.columns.category' }, { key: 'purpose', label: 'ecn.ipqc.columns.purpose' },
-  { key: 'handling', label: 'ecn.ipqc.columns.handling' }, { key: 'before_change', label: 'ecn.ipqc.columns.before' },
-  { key: 'after_change', label: 'ecn.ipqc.columns.after' }, { key: 'actual_date', label: 'ecn.ipqc.columns.actualDate' },
-  { key: 'verify_date', label: 'ecn.ipqc.columns.verifyDate' }, { key: 'status', label: 'ecn.ipqc.columns.status' },
-  { key: 'notes', label: 'ecn.ipqc.columns.notes' },
+  { key: 'ecn_number', label: 'ecn.ipqc.columns.number', width: 120 },
+  { key: 'product_name', label: 'ecn.ipqc.columns.product', width: 150 },
+  { key: 'issuer', label: 'ecn.ipqc.columns.issuer', width: 120 },
+  { key: 'change_date', label: 'ecn.ipqc.columns.date', width: 110 },
+  { key: 'category', label: 'ecn.ipqc.columns.category', width: 120 },
+  { key: 'purpose', label: 'ecn.ipqc.columns.purpose', width: 180 },
+  { key: 'handling', label: 'ecn.ipqc.columns.handling', width: 180, optional: true },
+  { key: 'before_change', label: 'ecn.ipqc.columns.before', width: 260, optional: true },
+  { key: 'after_change', label: 'ecn.ipqc.columns.after', width: 260, optional: true },
+  { key: 'actual_date', label: 'ecn.ipqc.columns.actualDate', width: 110, optional: true },
+  { key: 'verify_date', label: 'ecn.ipqc.columns.verifyDate', width: 110, optional: true },
+  { key: 'status', label: 'ecn.ipqc.columns.status', width: 100 },
+  { key: 'notes', label: 'ecn.ipqc.columns.notes', width: 180, optional: true },
 ]
+const actionColumnWidth = 70
+const optionalIpqcColumns = ipqcColumns.filter(column => column.optional)
+const optionalIpqcKeys = optionalIpqcColumns.map(column => column.key)
+const columnStorageKey = 'ecn.ipqc.selectedColumns'
+function readIpqcColumns(): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(columnStorageKey) ?? 'null')
+    if (Array.isArray(saved)) return optionalIpqcKeys.filter(key => saved.includes(key))
+  } catch {
+    return optionalIpqcKeys.slice()
+  }
+  return optionalIpqcKeys.slice()
+}
+const selectedIpqcColumns = ref(readIpqcColumns())
+watch(selectedIpqcColumns, selection => {
+  try {
+    localStorage.setItem(columnStorageKey, JSON.stringify(selection))
+  } catch {
+    return
+  }
+})
+const visibleIpqcColumns = computed(() => ipqcColumns.filter(column =>
+  !column.optional || selectedIpqcColumns.value.includes(column.key)))
+const ipqcTableWidth = computed(() => visibleIpqcColumns.value.reduce((width, column) => width + column.width, actionColumnWidth))
 const records = ref<EcnRecord[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -251,8 +361,9 @@ const statusOptions = ref<string[]>([])
 const sortOrder = ref<'asc' | 'desc'>('desc')
 const sourceUrl = ref('https://docs.google.com/spreadsheets/d/1dIRCFaHSGF_15vgGRQMUHLtOZxzcOQFxoTqtlG70RM4/edit?gid=1267645756#gid=1267645756')
 const loading = ref(false)
-const checkingSync = ref(false)
 const syncing = ref(false)
+let viewId = 0
+let listRequestId = 0
 const loadError = ref('')
 const syncStatus = ref<EcnSyncCheckResponse | null>(null)
 const notice = ref<{ type: 'success' | 'info' | 'error'; message: string } | null>(null)
@@ -291,7 +402,17 @@ const monitorSettingsSaving = ref(false)
 const monitorSettingsError = ref('')
 const monitorOpen = reactive<Record<string, boolean>>({})
 const monitorProgress = ref<string[]>([])
-const monitorSettings = reactive<EcnMonitorSettings>({ enabled: false, interval_minutes: 1440, scan_items: [] })
+const scanLimits = [0, 10, 50, 100, 200] as const
+const monitorSettings = reactive<EcnMonitorSettings>({ enabled: false, interval_minutes: 1440, scan_limit: 0, scan_items: [] })
+const monitorDraft = reactive<EcnMonitorSettings>({ ...monitorSettings })
+function scanRangeLabel(limit: number): string {
+  return limit ? t('ecn.monitor.latestRecords', { count: limit }) : t('ecn.monitor.allRecords')
+}
+function openMonitorSettings(): void {
+  Object.assign(monitorDraft, monitorSettings, { scan_items: [...monitorSettings.scan_items] })
+  monitorSettingsError.value = ''
+  monitorSettingsOpen.value = true
+}
 const monitorScanItems = [
   { key: 'sync', labelKey: 'ecn.monitor.scan.sync' },
   { key: 'count', labelKey: 'ecn.monitor.scan.count' },
@@ -435,27 +556,46 @@ async function deleteEcn(): Promise<void> {
   }
 }
 async function loadRecords(): Promise<void> {
+  if (activeView.value !== 'records') return
+  const requestId = ++listRequestId
   closeMenu(); loading.value = true; loadError.value = ''
   try {
     const response = await ecnApi.list({ table: activeTable.value, search: activeSearch.value || undefined, status: activeTable.value === 'ipqc' ? (statusFilter.value || undefined) : undefined, page: page.value, page_size: pageSize, sort_order: sortOrder.value })
+    if (requestId !== listRequestId) return
     records.value = response.data.records; total.value = response.data.total; sourceUrl.value = response.data.source_url; nextEcnNumber.value = response.data.next_ecn_number; changedByOptions.value = response.data.changed_by_options; statusOptions.value = response.data.status_options || []
     if (response.data.bootstrapped) notice.value = { type: 'success', message: t('ecn.bootstrapComplete') }
-  } catch (error) { loadError.value = errorMessage(error) } finally { loading.value = false }
+  } catch (error) {
+    if (requestId === listRequestId) loadError.value = errorMessage(error)
+  } finally {
+    if (requestId === listRequestId) loading.value = false
+  }
+}
+function resetRequests(): void {
+  viewId++
+  listRequestId++
+  loading.value = false
+  syncing.value = false
+  syncStatus.value = null
+  notice.value = null
+  closeMenu()
 }
 function switchView(view: 'records' | 'monitor'): void {
   if (activeView.value === view) return
+  resetRequests()
   activeView.value = view
-  closeMenu()
   if (view === 'monitor') void loadMonitor()
+  else void loadRecords()
 }
 function switchTable(table: 'eng' | 'ipqc'): void {
-  const wasRecords = activeView.value === 'records'
-  activeView.value = 'records'
-  if (activeTable.value === table) {
-    if (!wasRecords) void loadRecords()
-    return
+  if (activeView.value === 'records' && activeTable.value === table) return
+  resetRequests()
+  if (activeTable.value !== table) {
+    activeTable.value = table
+    page.value = 1; pageInput.value = '1'; searchDraft.value = ''; activeSearch.value = ''; statusFilter.value = ''; statusOptions.value = []
+    nextEcnNumber.value = ''
   }
-  activeTable.value = table; page.value = 1; pageInput.value = '1'; searchDraft.value = ''; activeSearch.value = ''; statusFilter.value = ''; statusOptions.value = []; syncStatus.value = null; void loadRecords()
+  activeView.value = 'records'
+  void loadRecords()
 }
 function applySearch(): void { activeSearch.value = searchDraft.value.trim(); page.value = 1; void loadRecords() }
 function applyStatusFilter(): void { page.value = 1; pageInput.value = '1'; void loadRecords() }
@@ -470,20 +610,24 @@ function jumpToPage(): void {
   changePage(requestedPage)
 }
 function toggleSortOrder(): void { sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'; page.value = 1; void loadRecords() }
-async function checkSync(): Promise<void> {
-  checkingSync.value = true; notice.value = null
-  try { syncStatus.value = (await ecnApi.checkSync(activeTable.value)).data }
-  catch (error) { notice.value = { type: 'error', message: errorMessage(error) } }
-  finally { checkingSync.value = false }
-}
-async function syncMongo(): Promise<void> {
-  syncing.value = true; notice.value = null
+async function refreshRecords(): Promise<void> {
+  if (syncing.value || loading.value) return
+  const currentView = viewId
+  syncing.value = true
+  syncStatus.value = null
+  notice.value = null
+  closeMenu()
   try {
-    syncStatus.value = (await ecnApi.sync(activeTable.value)).data
-    notice.value = { type: 'success', message: t('ecn.syncComplete') }
+    const response = await ecnApi.sync(activeTable.value)
+    if (currentView !== viewId) return
     await loadRecords()
-  } catch (error) { notice.value = { type: 'error', message: errorMessage(error) } }
-  finally { syncing.value = false }
+    if (currentView === viewId && !loadError.value) syncStatus.value = response.data
+  } catch (error) {
+    if (currentView !== viewId) return
+    notice.value = { type: 'error', message: t('ecn.syncUnavailable', { error: errorMessage(error) }) }
+  } finally {
+    if (currentView === viewId) syncing.value = false
+  }
 }
 function todayInShanghai(): string {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
@@ -555,6 +699,17 @@ function monitorAlertGroups(result: EcnRiskScanResult): Array<{ category: string
   }
   return groups
 }
+function comparisonSides(result: EcnRiskScanResult, counts: Record<string, any>) {
+  const saved = result.categories.find(group => group.category === 'missing_ipqc')
+  const previous = saved?.details.map(item => item.ecn_number).filter(Boolean)
+  const missingIpqc: string[] | undefined = counts.missing_ipqc ??
+    (previous?.length ? [...new Set(previous)] : undefined)
+  const missingEng: string[] | undefined = counts.missing_eng
+  return [
+    { source: 'ENG', missing: 'IPQC', numbers: missingIpqc },
+    { source: 'IPQC', missing: 'ENG', numbers: missingEng },
+  ]
+}
 function monitorLogIssues(log: NonNullable<EcnRiskScanResult['process_logs']>[number]): Record<string, any>[] {
   return log.issues || []
 }
@@ -587,7 +742,7 @@ async function saveMonitorSettings(): Promise<void> {
   monitorSettingsSaving.value = true
   monitorSettingsError.value = ''
   try {
-    Object.assign(monitorSettings, (await ecnApi.saveMonitorSettings(monitorSettings)).data)
+    Object.assign(monitorSettings, (await ecnApi.saveMonitorSettings(monitorDraft)).data)
     monitorSettingsOpen.value = false
   } catch (error) { monitorSettingsError.value = errorMessage(error) } finally { monitorSettingsSaving.value = false }
 }
@@ -599,6 +754,8 @@ onMounted(() => {
   void loadMonitor()
 })
 onBeforeUnmount(() => {
+  viewId++
+  listRequestId++
   if (createProgressTimer) clearInterval(createProgressTimer)
   createProgressTimer = null
   if (deleteProgressTimer) clearInterval(deleteProgressTimer)
@@ -637,20 +794,12 @@ table td {
   word-break: break-word;
   white-space: normal;
 }
-.ipqc-table th:nth-child(1), .ipqc-table td:nth-child(1) { width: 120px; }
-.ipqc-table th:nth-child(2), .ipqc-table td:nth-child(2) { width: 150px; }
-.ipqc-table th:nth-child(3), .ipqc-table td:nth-child(3) { width: 120px; }
-.ipqc-table th:nth-child(4), .ipqc-table td:nth-child(4) { width: 110px; }
-.ipqc-table th:nth-child(5), .ipqc-table td:nth-child(5) { width: 120px; }
-.ipqc-table th:nth-child(6), .ipqc-table td:nth-child(6) { width: 180px; }
-.ipqc-table th:nth-child(7), .ipqc-table td:nth-child(7) { width: 180px; }
-.ipqc-table th:nth-child(8), .ipqc-table td:nth-child(8) { width: 260px; }
-.ipqc-table th:nth-child(9), .ipqc-table td:nth-child(9) { width: 260px; }
-.ipqc-table th:nth-child(10), .ipqc-table td:nth-child(10) { width: 110px; }
-.ipqc-table th:nth-child(11), .ipqc-table td:nth-child(11) { width: 110px; }
-.ipqc-table th:nth-child(12), .ipqc-table td:nth-child(12) { width: 100px; }
-.ipqc-table th:nth-child(13), .ipqc-table td:nth-child(13) { width: 180px; }
-.ipqc-table th:nth-child(14), .ipqc-table td:nth-child(14) { width: 70px; }
+.column-button { min-height: 32px; padding: 0 10px; font-size: 14px; font-weight: 600; }
+.column-picker label { display: flex; align-items: center; gap: 8px; padding: 7px 6px; cursor: pointer; }
+.column-picker label:hover { background: #f1f7f7; }
+.column-picker input { accent-color: #168576; }
+.column-actions { display: flex; justify-content: space-between; border-top: 1px solid #e6ebef; padding-top: 8px; margin-top: 6px; }
+.column-actions button { padding: 5px 6px; background: transparent; border: 0; color: #147467; font-weight: 600; cursor: pointer; }
 table:not(.ipqc-table) th:nth-child(1), table:not(.ipqc-table) td:nth-child(1) { width: 230px; }
 table:not(.ipqc-table) th:nth-child(2), table:not(.ipqc-table) td:nth-child(2) { width: 150px; }
 table:not(.ipqc-table) th:nth-child(3), table:not(.ipqc-table) td:nth-child(3) { width: 240px; }
@@ -663,7 +812,21 @@ table:not(.ipqc-table) th:nth-child(7), table:not(.ipqc-table) td:nth-child(7) {
 .ecn-title-row img { width: 42px; height: 42px; border-radius: 11px; }
 .ecn-title-row h1 { font-weight: 650; letter-spacing: -.03em; }
 
-.status-header { display: inline-flex; align-items: center; gap: 6px; }
-.status-header select { max-width: 120px; padding: 3px 5px; border: 1px solid #cbd5df; border-radius: 5px; color: #405365; background: #fff; font-size: 11px; font-weight: 600; text-transform: none; }
+.records-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
+.status-filter { display: inline-flex; align-items: center; gap: 8px; color: #405365; font-size: 14px; font-weight: 600; }
+.status-filter select { max-width: 200px; padding: 6px 10px; border: 1px solid #ccd6de; border-radius: 7px; background: #fff; color: inherit; font-size: 14px; cursor: pointer; }
 .sync-now-button { min-height: 32px; padding: 0 11px; border-radius: 7px; font-size: 12px; }
+.notice { display: flex; align-items: center; gap: 12px; }
+.notice-close { display: grid; place-items: center; flex: none; width: 30px; height: 30px; margin-left: auto; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.notice-close:hover { background: rgb(0 0 0 / 7%); }
+.monitor-settings-dialog select { box-sizing: border-box; width: 100%; height: 44px; padding: 0 12px; border: 1px solid #cbd6df; border-radius: 9px; background: #fff; color: inherit; font: inherit; }
+.monitor-help { display: inline-grid; place-items: center; flex: none; width: 17px; height: 17px; padding: 0; border: 1px solid #98a8b6; border-radius: 50%; color: #526778; background: #fff; font-size: 12px; font-weight: 600; line-height: 1; cursor: help; }
+.monitor-help:hover, .monitor-help:focus-visible { color: #116c60; border-color: currentColor; background: #eef9f7; }
+.count-comparison { margin: 12px 0 0; color: #344454; font-size: 13px; }
+.count-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin: 8px 0; }
+.count-side { padding: 14px; border: 1px solid #e0e7ed; border-radius: 9px; background: #f8fafb; }
+.count-side b { margin-left: 8px; color: #536879; }
+.count-side p, .count-comparison small { margin: 10px 0 0; color: #617283; font-size: 13px; }
+.count-side ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.count-side li { padding: 4px 8px; border: 1px solid #d9e2e8; border-radius: 5px; background: #fff; font: 13px ui-monospace, monospace; }
 </style>

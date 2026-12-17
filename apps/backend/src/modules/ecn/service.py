@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
-from core.google import GoogleDriver, GoogleDriverError, GoogleSheetCell, GoogleSheetData
+from core.google import GoogleDriveFile, GoogleDriver, GoogleDriverError, GoogleSheetCell, GoogleSheetData
 from core.logging import get_logger
 from modules.ecn.definition import (
     ECN_FOLDER_ID,
@@ -126,10 +126,11 @@ class EcnService:
         page: int = 1,
         page_size: int = 50,
         sort_order: str = "desc",
+        bootstrap: bool = True,
         refresh_issued_dates: bool = True,
         table: str = "eng",
     ) -> EcnRecordsResponse:
-        bootstrapped = self.ensure_bootstrapped(table=table)
+        bootstrapped = bootstrap and self.ensure_bootstrapped(table=table)
         list_kwargs = dict(search=search.strip(), page=page, page_size=page_size, sort_order=sort_order)
         if status.strip():
             list_kwargs["status"] = status.strip()
@@ -174,6 +175,9 @@ class EcnService:
 
     def check_sync(self, *, table: str = "eng") -> EcnSyncCheckResponse:
         google_records = self._read_google_records(table=table)
+        return self._compare_snapshot(google_records, table)
+
+    def _compare_snapshot(self, google_records: list[EcnRecord], table: str) -> EcnSyncCheckResponse:
         mongo_records = self.repository.master_records(table) if table != "eng" else self.repository.master_records()
         google_by_row = {record.source_row: record for record in google_records}
         mongo_by_row = {record.source_row: record for record in mongo_records}
@@ -189,19 +193,20 @@ class EcnService:
             if row not in google_by_row
         ]
         changed: list[EcnSyncDifference] = []
+        fields = (*SOURCE_FIELDS, "extra_fields") if table == "ipqc" else SOURCE_FIELDS
         for row in sorted(google_by_row.keys() & mongo_by_row.keys()):
             google_record = google_by_row[row]
             mongo_record = mongo_by_row[row]
             changed_fields = [
                 field
-                for field in SOURCE_FIELDS
+                for field in fields
                 if getattr(google_record, field) != getattr(mongo_record, field)
             ]
             if changed_fields:
                 changed.append(self._difference(google_record, changed_fields))
 
         return EcnSyncCheckResponse(
-            in_sync=not missing and not extra and not changed,
+            in_sync=not missing and not extra and not changed and len(google_records) == len(mongo_records),
             google_total=len(google_records),
             mongodb_total=len(mongo_records),
             missing_count=len(missing),
@@ -216,13 +221,31 @@ class EcnService:
 
     def sync_from_google(self, *, table: str = "eng") -> EcnSyncCheckResponse:
         logger.info("ECN 同步任务开始: table=%s", table)
-        records = self._read_google_records(table=table)
-        if hasattr(self.repository, "sync_google_records"):
-            self.repository.sync_google_records(records, table)
-        else:
-            self.repository.insert_initial_google_records(records)
-        logger.info("ECN 同步任务完成: table=%s, records=%s", table, len(records))
-        return self.check_sync(table=table)
+        with self._creation_lock:
+            records = self._read_google_records(table=table)
+            status = self._compare_snapshot(records, table)
+            if status.in_sync:
+                return status
+            if not records:
+                raise RuntimeError("Google ECN 总表未返回有效记录，已保留本地数据")
+            if table == "eng":
+                created = {
+                    record.ecn_number: record for record in self.repository.master_records()
+                    if record.origin == "created" and record.ecn_number
+                }
+                for index, record in enumerate(records):
+                    local = created.pop(record.ecn_number, None)
+                    if local:
+                        records[index] = local.model_copy(update={
+                            "source_row": record.source_row,
+                            **{field: getattr(record, field) for field in SOURCE_FIELDS},
+                        })
+            if hasattr(self.repository, "sync_google_records"):
+                self.repository.sync_google_records(records, table)
+            else:
+                self.repository.insert_initial_google_records(records)
+            logger.info("ECN 同步任务完成: table=%s, records=%s", table, len(records))
+            return self._compare_snapshot(records, table)
 
     def get_record_for_edit(self, record_id: str) -> EcnRecord:
         record = self.repository.find_by_id(record_id)
@@ -248,6 +271,51 @@ class EcnService:
         document = next((option for option, column in zip(ECN_AFFECTED_DOCUMENT_CELLS, (0, 12, 24, 38, 54))
                          if len(document_cells) > column and document_cells[column].strip().upper() == "TRUE"), None)
         return record.model_copy(update={"change_category": category, "affected_document": document})
+
+    @staticmethod
+    def _creation_row(master: GoogleSheetData, ecn_number: str) -> int:
+        reserved = None
+        last_row = 4
+        for index, row in enumerate(master.cells[4:], start=5):
+            if any(cell.value.strip() or cell.formula or cell.hyperlink for cell in row[:12]):
+                last_row = index
+            if len(row) <= 3 or normalize_ecn_number(row[3].value) != ecn_number:
+                continue
+            if reserved is not None:
+                raise EcnConflictError(f"Google 总表中 {ecn_number} 有多个预留行，请先核对")
+            allowed = {2: "ECN", 3: ecn_number, 10: "Link"}
+            if any(
+                cell.hyperlink or cell.formula or cell.value.strip() not in ("", allowed.get(column))
+                for column, cell in enumerate(row[:12])
+            ):
+                raise EcnConflictError(f"Google 总表第 {index} 行已有 {ecn_number} 数据，请先刷新并核对")
+            reserved = index
+        return reserved or last_row + 1
+
+    def _resume_spreadsheet(
+        self, folder: GoogleDriveFile, folder_name: str, expected: dict[str, str],
+    ) -> GoogleDriveFile:
+        conflict = EcnConflictError(f"Google Drive 目录已存在，请核对原申请信息: {folder.name}")
+        if folder.name != folder_name:
+            raise conflict
+        files = self.driver.list_files_in_folder(folder.id, recursive=False)
+        if len(files) != 1 or files[0].name != folder_name or files[0].mime_type != "application/vnd.google-apps.spreadsheet":
+            raise conflict
+        spreadsheet = files[0]
+        rows = self.driver.read_spreadsheet_values(spreadsheet.id, f"'{ECN_TEMPLATE_SHEET_TITLE}'!A1:CN88")
+        values = {
+            f"{GoogleDriver.column_name(column)}{index}": value.strip()
+            for index, row in enumerate(rows, start=1)
+            for column, value in enumerate(row, start=1) if value
+        }
+        for cell_range, value in expected.items():
+            cell = cell_range.split("!")[-1].split(":")[0]
+            actual = values.get(cell, "")
+            if cell_range == ECN_ISSUED_DATE_RANGE:
+                actual = actual.replace("-", "/")
+            if actual != value:
+                raise conflict
+        return spreadsheet
 
     def create_ecn(self, payload: EcnCreateRequest, *, table: str = "eng") -> EcnCreateResponse:
         logger.info("ECN 创建任务开始: number=%s, title=%s", payload.ecn_number, payload.ecn_title)
@@ -283,6 +351,8 @@ class EcnService:
                     f"ECN 编号必须连续，当前应为 {expected_number}"
                 )
 
+            master = self.driver.read_sheet_by_gid(master_id, master_gid)
+            source_row = self._creation_row(master, ecn_number)
             local_now = datetime.now(ZoneInfo("Asia/Shanghai"))
             change_date = (payload.change_date or local_now.date()).strftime("%Y/%m/%d")
             year = local_now.year
@@ -298,15 +368,6 @@ class EcnService:
                 year_folder.id,
                 f"{ecn_number} ",
             )
-            if existing_folder is not None:
-                raise EcnConflictError(f"Google Drive 目录已存在: {existing_folder.name}")
-            ecn_folder = self.driver.create_folder(year_folder.id, folder_name)
-            logger.info("ECN 创建任务: 正在复制 ECN 模板到目录 %s", folder_name)
-            spreadsheet = self.driver.copy_file(
-                ECN_TEMPLATE_SPREADSHEET_ID,
-                ecn_folder.id,
-                folder_name,
-            )
             checkbox_values = {
                 f"'{ECN_TEMPLATE_SHEET_TITLE}'!{cell}": "TRUE" if payload.change_category == option else "FALSE"
                 for option, cell in ECN_CHANGE_CATEGORY_CELLS.items()
@@ -315,42 +376,30 @@ class EcnService:
                 f"'{ECN_TEMPLATE_SHEET_TITLE}'!{cell}": "TRUE" if payload.affected_document == option else "FALSE"
                 for option, cell in ECN_AFFECTED_DOCUMENT_CELLS.items()
             })
-            self.driver.update_spreadsheet_values(
-                spreadsheet.id,
-                {
-                    ECN_PRODUCT_MODEL_RANGE: product_model,
-                    ECN_NUMBER_RANGE: ecn_number,
-                    ECN_ISSUED_DATE_RANGE: change_date,
-                    **checkbox_values,
-                },
-            )
-            logger.info("ECN 创建任务: ECN 子表格初始化完成，正在追加总表行")
-            master = self.driver.read_sheet_by_gid(master_id, master_gid)
+            sheet_values = {
+                ECN_PRODUCT_MODEL_RANGE: product_model,
+                ECN_NUMBER_RANGE: ecn_number,
+                ECN_ISSUED_DATE_RANGE: change_date,
+                **checkbox_values,
+            }
+            if existing_folder is not None:
+                ecn_folder = existing_folder
+                spreadsheet = self._resume_spreadsheet(ecn_folder, folder_name, sheet_values)
+            else:
+                ecn_folder = self.driver.create_folder(year_folder.id, folder_name)
+                logger.info("ECN 创建任务: 正在复制 ECN 模板到目录 %s", folder_name)
+                spreadsheet = self.driver.copy_file(ECN_TEMPLATE_SPREADSHEET_ID, ecn_folder.id, folder_name)
+                self.driver.update_spreadsheet_values(spreadsheet.id, sheet_values)
+            logger.info("ECN 创建任务: 正在写入总表第 %s 行", source_row)
             master_values = [
                 "", product_model, "ECN", folder_name, change_item, before_change,
                 after_change, change_date, changed_by, "",
                 f'=HYPERLINK("https://docs.google.com/spreadsheets/d/{spreadsheet.id}/edit","Link")', "",
             ]
-            # The master sheet's usable-row rule is the D column: find the
-            # last row whose D cell has content, then write immediately after
-            # it. This avoids append() choosing a distant formatted row and
-            # avoids reusing an unrelated blank row in the middle of the list.
-            populated_rows = [
-                row_number
-                for row_number, row in enumerate(master.cells[4:], start=5)
-                if len(row) > 3 and (row[3].value or "").strip()
-            ]
-            source_row = (max(populated_rows) + 1) if populated_rows else 5
-            write_row = getattr(self.driver, "write_spreadsheet_row", None)
-            if callable(write_row):
-                source_row = write_row(
-                    master_id, master.title, source_row, master_values,
-                )
-            else:
-                # Compatibility for lightweight drivers used by older callers.
-                source_row = self.driver.append_spreadsheet_row(
-                    master_id, master.title, master_values,
-                )
+            current = self.driver.read_sheet_by_gid(master_id, master_gid)
+            if current.title != master.title or self._creation_row(current, ecn_number) != source_row:
+                raise EcnConflictError("Google 总表行已变化，请先刷新并核对")
+            self.driver.write_spreadsheet_row(master_id, master.title, source_row, master_values)
             logger.info("ECN 创建任务: 总表新增第 %s 行，F/G 已写入", source_row)
             now = datetime.now(timezone.utc)
             record = EcnRecord(
@@ -609,18 +658,18 @@ class EcnService:
             "category": ("变更类别", "类别", "类型", "category"),
             "issuer": ("发行人", "ecn发行人", "issuer"),
             "purpose": ("变更目的", "目的", "purpose"),
-            "handling": ("处置方式", "处理方式", "handling"),
+            "handling": ("处置方式", "处理方式", "变更涉及物料的处置方式", "handling"),
             "change_item": ("变更项目", "变更项", "changeitem", "变更内容"),
             "before_change": ("变更前", "变更前内容", "beforechange"),
             "after_change": ("变更后", "变更后内容", "afterchange"),
-            "change_date": ("变更日期", "发出日期", "日期", "changedate", "issueddate"),
+            "change_date": ("变更日期", "发出日期", "发行日期", "日期", "changedate", "issueddate"),
             "actual_date": ("执行日期", "实际执行日期", "ecn实际执行日期", "actualdate"),
             "verify_date": ("验证日期", "verifydate"),
             "status": ("状态", "status"),
-            "notes": ("备注", "说明", "notes", "note"),
+            "notes": ("备注", "说明", "ecn待跟进事项", "notes", "note"),
             "changed_by": ("变更人", "变更者", "changedby", "owner"),
             "approved_by": ("批准人", "审核人", "approvedby"),
-            "record_url": ("链接", "表格链接", "sheet链接", "url", "link"),
+            "record_url": ("链接", "表格链接", "sheet链接", "ecn链接", "url", "link"),
             "duro_number": ("duro编号", "duroeco", "eco编号", "dco编号"),
         }
         columns = {
@@ -629,25 +678,21 @@ class EcnService:
         }
         records: list[EcnRecord] = []
         for source_row, row in enumerate(sheet.cells[4:], start=5):
-            # The IPQC master sheet may contain formatting or formulas well
-            # below the actual records. Column Q is the populated-row marker;
-            # the first empty Q cell marks the end of the data table.
-            if len(row) <= 16 or not (row[16].value or "").strip():
-                break
             values = {
                 field: (row[index].value or "").strip()
                 if index is not None and index < len(row) else ""
                 for field, index in columns.items()
             }
+            if not (values["product_name"] or values["issuer"]):
+                continue
             link_index = columns.get("record_url")
             if link_index is not None and link_index < len(row) and row[link_index].hyperlink:
                 values["record_url"] = row[link_index].hyperlink or values["record_url"]
-            extra_fields = {field: value for field, value in values.items() if value}
-            if not any(values.values()):
-                continue
             ecn_number = normalize_ecn_number(values["ecn_number"] or values["ecn_title"])
             if not ecn_number:
                 continue
+            extra_fields = {field: value for field, value in values.items() if value}
+            extra_fields.setdefault("status", "undefined")
             form_number = values["ecn_number"] or ecn_number
             title = values["ecn_title"]
             if not title and form_number:
