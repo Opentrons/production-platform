@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from core.google import GoogleDriveFile, GoogleDriverError, GoogleSheetCell, GoogleSheetData
 from modules.ecn.definition import ECN_FOLDER_ID
-from modules.ecn.models import EcnCreateRequest, EcnRecord, EcnUpdateRequest
+from modules.ecn.models import EcnCreateRequest, EcnMonitorSettings, EcnRecord, EcnRiskScanResult, EcnUpdateRequest
+from modules.ecn.monitor import EcnMonitorService
 from modules.ecn.service import (
     ECN_CREATED_DATE_RANGE,
     ECN_CHANGE_CATEGORY_CELLS,
@@ -22,6 +24,101 @@ from modules.ecn.service import (
     EcnService,
     EcnValidationError,
 )
+
+
+@pytest.mark.parametrize(
+    ("enabled", "last_run_at", "expected"),
+    [
+        (True, datetime(2026, 11, 3, 5, 16, 37), True),
+        (True, datetime(2026, 11, 3, 5, 16, 38), False),
+        (True, datetime(2026, 11, 3, 13, 16, 37, tzinfo=ZoneInfo("Asia/Shanghai")), True),
+        (True, None, True),
+        (False, None, False),
+    ],
+)
+def test_ecn_scheduler_respects_saved_interval(monkeypatch, enabled, last_run_at, expected):
+    monitor = EcnMonitorService(Mock())
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(2026, 11, 4, 1, 16, 37, tzinfo=timezone.utc)
+    monkeypatch.setattr("modules.ecn.monitor.datetime", clock)
+    monkeypatch.setattr(monitor, "get_settings", lambda: {
+        "enabled": enabled, "interval_minutes": 1200, "scan_items": ["sync"], "last_run_at": last_run_at,
+    })
+    monkeypatch.setattr(monitor._stop, "wait", Mock(side_effect=[False, True]))
+    scan = Mock()
+    monkeypatch.setattr(monitor, "scan", scan)
+    monitor._run()
+    if expected:
+        scan.assert_called_once_with(["sync"], "scheduled")
+    else:
+        scan.assert_not_called()
+
+
+@pytest.mark.parametrize("limit", [0, 10, 50, 100, 200])
+@pytest.mark.parametrize("trigger", ["manual", "scheduled"])
+def test_scan_uses_saved_range_for_both_tables(monkeypatch, limit, trigger):
+    database = {"ecn_risk_scan_settings": Mock(), "ecn_risk_scan_results": Mock()}
+    monkeypatch.setattr("modules.ecn.monitor.get_message_database", lambda: database)
+    settings = database["ecn_risk_scan_settings"]
+    settings.find_one.return_value = {}
+    service = Mock()
+    monitor = EcnMonitorService(service)
+    assert monitor.get_settings()["scan_limit"] == 0
+    payload = EcnMonitorSettings(scan_limit=limit, scan_items=["count", "missing_ipqc", "master_links"])
+    monitor.save_settings(payload.model_dump())
+    settings.find_one.return_value = settings.update_one.call_args.args[1]["$set"]
+    assert monitor.get_settings()["scan_limit"] == limit
+
+    eng = [EcnRecord(id=str(number), ecn_number=f"ECN-{number}") for number in range(800, 1002)]
+    service.repository.master_records.side_effect = [eng[::-1], eng[1:-1]]
+    service.check_sync.return_value = Mock(in_sync=True, google_total=len(eng))
+    result = EcnRiskScanResult.model_validate(monitor.scan(payload.scan_items, trigger))
+    assert result.scan_limit == limit
+    assert result.trigger == trigger
+    categories = {item["category"]: item["details"] for item in result.categories}
+    size = limit or len(eng)
+    assert categories["count"][0]["count_eng"] == size
+    assert categories["count"][0]["count_ipqc"] == (limit - 1 if limit else len(eng) - 2)
+    assert categories["count"][0]["missing_ipqc"] == (["ECN-1001"] if limit else ["ECN-1001", "ECN-800"])
+    assert categories["count"][0]["missing_eng"] == []
+    assert {issue["ecn_number"] for issue in categories["master_links"]} == {
+        record.ecn_number for record in eng[-size:]
+    }
+    assert {issue["ecn_number"] for issue in categories["missing_ipqc"]} == (
+        {"ECN-1001"} if limit else {"ECN-800", "ECN-1001"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("eng", "ipqc", "missing_ipqc", "missing_eng", "extra_eng"),
+    [
+        (["ECN-0011", "ECN-0012"], ["ECN-0011", "ECN-0013"], ["ECN-0012"], ["ECN-0013"], 0),
+        (["ECN-0012-1"], ["ECN-0012-2"], ["ECN-0012-1"], ["ECN-0012-2"], 0),
+        (["QR-ENG-0003", "ECN-0012", "ECN-0012", ""], ["ECN-0003"], ["ECN-0012"], [], 2),
+        ([], ["ECN-0004", "ECN-0010"], [], ["ECN-0010", "ECN-0004"], 0),
+    ],
+)
+def test_count_reports_both_directions_without_delay_check(monkeypatch, eng, ipqc, missing_ipqc, missing_eng, extra_eng):
+    database = {"ecn_risk_scan_settings": Mock(), "ecn_risk_scan_results": Mock()}
+    monkeypatch.setattr("modules.ecn.monitor.get_message_database", lambda: database)
+    database["ecn_risk_scan_settings"].find_one.return_value = {}
+    service = Mock()
+    service.repository.master_records.side_effect = [
+        [EcnRecord(id=str(index), ecn_number=number) for index, number in enumerate(numbers)]
+        for numbers in (eng, ipqc)
+    ]
+    service.check_sync.return_value = Mock(in_sync=True, google_total=0)
+    result = EcnRiskScanResult.model_validate(EcnMonitorService(service).scan(["count"]))
+    assert result.total_alerts == 1
+    issue = result.categories[0]["details"][0]
+    assert issue["missing_ipqc"] == missing_ipqc
+    assert issue["missing_eng"] == missing_eng
+    assert issue["unmatched_rows_eng"] == extra_eng
+
+
+def test_scan_limit_rejects_unsupported_values():
+    with pytest.raises(ValueError):
+        EcnMonitorSettings(scan_limit=25)
 
 
 class MemoryEcnRepository:
@@ -38,6 +135,13 @@ class MemoryEcnRepository:
                 self.records[record.id] = record
                 inserted += 1
         return inserted
+
+    def sync_google_records(self, records: list[EcnRecord], table: str) -> None:
+        self.records = {
+            key: record for key, record in self.records.items()
+            if record.table != table or record.origin != "google"
+        }
+        self.records.update({record.id: record for record in records})
 
     def list(self, *, search: str, page: int, page_size: int, sort_order: str):
         records = list(self.records.values())
@@ -87,8 +191,8 @@ class MemoryEcnRepository:
     def google_records(self) -> list[EcnRecord]:
         return [record for record in self.records.values() if record.origin == "google"]
 
-    def master_records(self) -> list[EcnRecord]:
-        return [record for record in self.records.values() if record.source_row > 0]
+    def master_records(self, table: str = "eng") -> list[EcnRecord]:
+        return [record for record in self.records.values() if record.table == table and record.source_row > 0]
 
     def find_by_id(self, record_id: str) -> EcnRecord | None:
         return self.records.get(record_id)
@@ -188,11 +292,11 @@ class FakeEcnDriver:
         assert range_name == "'工程变更通知单'!BW18"
         return [[self.issued_dates.get(spreadsheet_id, "")]]
 
-    def append_spreadsheet_row(self, spreadsheet_id: str, sheet_title: str, values: list[str]) -> int:
+    def write_spreadsheet_row(self, spreadsheet_id: str, sheet_title: str, row: int, values: list[str]) -> int:
         cells = [GoogleSheetCell(value=value) for value in values]
         cells[10] = GoogleSheetCell(value="Link", hyperlink="https://docs.google.com/spreadsheets/d/new-sheet/edit")
-        self.rows.append(cells)
-        return len(self.rows) + 4
+        self.rows[row - 5:row - 4] = [cells]
+        return row
 
     def get_file_parent(self, file_id: str) -> str | None:
         if file_id == "folder-2": return "folder-1"
@@ -449,6 +553,70 @@ def test_reserved_number_only_rows_are_not_imported() -> None:
     assert EcnService._parse_source_row(574, reserved) is None
 
 
+def reserved_row(number: int) -> list[GoogleSheetCell]:
+    return [GoogleSheetCell(value=value) for value in [
+        "", "", "", f"ECN-{number:04d}", "", "", "", "", "", "", "Link", "",
+    ]]
+
+
+def test_create_uses_matching_reservation_in_full_grid() -> None:
+    rows = [[] for _ in range(591)] + [source_row("ECN-0601 Existing")]
+    rows.extend(reserved_row(number) for number in range(602, 999))
+    driver = FakeEcnDriver(rows)
+    service = EcnService(MemoryEcnRepository(), driver)
+    created = service.create_ecn(EcnCreateRequest(
+        ecn_number="ECN-0602", ecn_title="New", product_model="Flex", changed_by="Leo",
+    ))
+    assert created.record.source_row == 597
+    assert len(driver.rows) == 989
+    assert driver.rows[592][3].value == "ECN-0602 New"
+    assert driver.rows[593] == reserved_row(603)
+    assert driver.rows[-1] == reserved_row(998)
+
+
+@pytest.mark.parametrize("occupied", [
+    GoogleSheetCell(value="Link", hyperlink="https://example.com/existing"),
+    GoogleSheetCell(value="Link", formula='="Link"'),
+    GoogleSheetCell(value="In progress"),
+])
+def test_creation_preserves_occupied_reservation(occupied: GoogleSheetCell) -> None:
+    row = reserved_row(602)
+    row[10] = occupied
+    driver = FakeEcnDriver([source_row("ECN-0601 Existing"), row])
+    with pytest.raises(EcnConflictError):
+        EcnService._creation_row(driver.read_sheet_by_gid(ECN_MASTER_SPREADSHEET_ID, ECN_MASTER_SHEET_GID), "ECN-0602")
+
+
+def test_retry_after_failed_master_write_reuses_only_matching_sheet() -> None:
+    driver = FakeEcnDriver([source_row("ECN-0601 Existing"), reserved_row(602)])
+    service = EcnService(MemoryEcnRepository(), driver)
+    payload = EcnCreateRequest(
+        ecn_number="ECN-0602", ecn_title="New", product_model="Flex", changed_by="Leo", change_date=date(2026, 12, 16),
+    )
+    write = driver.write_spreadsheet_row
+    driver.write_spreadsheet_row = Mock(side_effect=GoogleDriverError("grid limits"))
+    with pytest.raises(GoogleDriverError):
+        service.create_ecn(payload)
+    driver.write_spreadsheet_row = write
+    driver.list_files_in_folder = Mock(return_value=[GoogleDriveFile(
+        id="new-sheet", name="ECN-0602 New", mime_type="application/vnd.google-apps.spreadsheet",
+    )])
+    rows = [[""] * 75 for _ in range(88)]
+    rows[13][12], rows[13][42], rows[17][74] = "Flex", "ECN-0602", "2026-12-16"
+    for column in (16, 29, 42, 56, 74):
+        rows[23][column - 1] = "FALSE"
+    for column in (2, 14, 26, 40, 56):
+        rows[87][column - 1] = "FALSE"
+    driver.read_spreadsheet_values = Mock(return_value=rows)
+    with pytest.raises(EcnConflictError):
+        service.create_ecn(payload.model_copy(update={"product_model": "Gripper"}))
+    assert driver.rows[1] == reserved_row(602)
+    result = service.create_ecn(payload)
+    assert result.record.source_row == 6
+    assert len(driver.copies) == len(driver.sheet_writes) == 1
+    assert len(driver.created_folders) == 2
+
+
 def test_list_records_supports_number_ascending_and_descending() -> None:
     repository = MemoryEcnRepository()
     service = EcnService(repository, FakeEcnDriver([
@@ -498,6 +666,124 @@ def test_delete_latest_ignores_master_rows_without_an_ecn_number() -> None:
 
     assert repository.find_by_id(created.id) is None
     assert driver.deleted_rows == [7]
+
+
+@pytest.mark.parametrize("table", ["eng", "ipqc"])
+def test_cached_list_never_reads_google_even_when_empty(table: str) -> None:
+    repository = Mock()
+    repository.list.return_value = ([], 0)
+    repository.max_sequence_number.return_value = None
+    repository.changed_by_options.return_value = []
+    repository.status_options.return_value = []
+    driver = Mock()
+    service = EcnService(repository, driver)
+
+    result = service.list_records(table=table, bootstrap=False, refresh_issued_dates=False)
+
+    assert not result.bootstrapped
+    assert not result.records
+    repository.google_count.assert_not_called()
+    driver.read_sheet_by_gid.assert_not_called()
+
+
+def test_ipqc_refresh_requires_product_or_issuer_and_defaults_blank_status() -> None:
+    headers = ["序号", "产品型号", "ECN编号", "ECN发行人", "ECN链接", "发行日期", *([""] * 10), "状态"]
+    rows = [
+        headers,
+        ["1", "Flex", "ECN-0579", "Leo", "Link", *([""] * 11), "  "],
+        ["2", "Flex", "ECN-0580", *([""] * 13), "Closed"],
+        [],
+        ["3", "  ", "ECN-0592", " ", *([""] * 12), "TBD"],
+        ["4", "", "ECN-0596", "Leo", "", "2026/12/16"],
+        ["5", "Gripper", "invalid"],
+        ["", "", "ECN-0696"],
+    ]
+    cells = [[GoogleSheetCell(value=value) for value in row] for row in rows]
+    cells[1][4] = GoogleSheetCell(value="Link", hyperlink="https://example.com/579")
+    driver = Mock()
+    driver.read_sheet_by_gid.return_value = GoogleSheetData(
+        spreadsheet_id="ipqc", sheet_id=1, title="IPQC", cells=[[], [], [], *cells],
+    )
+    placeholder = EcnRecord(id="google:ipqc:1:8", table="ipqc", source_row=8, ecn_number="ECN-0592")
+    repository = MemoryEcnRepository([placeholder])
+    service = EcnService(repository, driver)
+
+    result = service.sync_from_google(table="ipqc")
+
+    assert result.in_sync
+    assert result.google_total == result.mongodb_total == 3
+    assert placeholder.id not in repository.records
+    records = repository.master_records("ipqc")
+    assert [(record.source_row, record.ecn_number) for record in records] == [
+        (5, "ECN-0579"), (6, "ECN-0580"), (9, "ECN-0596"),
+    ]
+    assert [record.extra_fields["status"] for record in records] == [
+        "undefined", "Closed", "undefined",
+    ]
+    assert records[0].record_url == "https://example.com/579"
+    assert records[2].change_date == "2026/12/16"
+
+
+def test_ipqc_refresh_includes_status_changes_and_keeps_cache_on_empty_sheet() -> None:
+    cached = EcnRecord(id="ipqc:5", table="ipqc", source_row=5, extra_fields={"status": "open"})
+    updated = cached.model_copy(update={"extra_fields": {"status": "closed"}})
+    repository = MemoryEcnRepository([cached])
+    service = EcnService(repository, Mock())
+    service._read_google_records = Mock(side_effect=[[updated], []])
+
+    assert service.sync_from_google(table="ipqc").in_sync
+    assert repository.records[cached.id].extra_fields["status"] == "closed"
+    with pytest.raises(RuntimeError, match="已保留本地数据"):
+        service.sync_from_google(table="ipqc")
+    assert repository.records[cached.id] == updated
+
+
+def test_eng_refresh_uses_one_snapshot_and_skips_unchanged_writes() -> None:
+    repository = MemoryEcnRepository()
+    driver = FakeEcnDriver([source_row()])
+    service = EcnService(repository, driver)
+    driver.read_sheet_by_gid = Mock(wraps=driver.read_sheet_by_gid)
+    repository.sync_google_records = Mock(wraps=repository.sync_google_records)
+
+    assert service.sync_from_google().in_sync
+    assert service.sync_from_google().in_sync
+    assert driver.read_sheet_by_gid.call_count == 2
+    repository.sync_google_records.assert_called_once()
+    assert not driver.sheet_writes
+
+
+def test_eng_refresh_preserves_created_record_when_row_moves() -> None:
+    repository = MemoryEcnRepository()
+    driver = FakeEcnDriver([source_row("ECN-0576 Existing")])
+    service = EcnService(repository, driver)
+    created = service.create_ecn(EcnCreateRequest(
+        ecn_number="ECN-0577", ecn_title="New", product_model="Flex", changed_by="Leo",
+    )).record
+    driver.rows.insert(0, source_row("ECN-0575 Inserted"))
+    driver.rows[-1][4] = GoogleSheetCell(value="Edited in Sheets")
+    driver.sheet_writes.clear()
+
+    result = service.sync_from_google()
+
+    assert result.in_sync
+    assert result.mongodb_total == result.google_total == 3
+    updated = repository.records[created.id]
+    assert updated.folder_id == created.folder_id
+    assert updated.source_row == 7
+    assert updated.change_item == "Edited in Sheets"
+    assert not driver.sheet_writes
+
+
+def test_eng_refresh_preserves_cache_when_sheet_is_empty() -> None:
+    repository = MemoryEcnRepository()
+    driver = FakeEcnDriver([source_row()])
+    service = EcnService(repository, driver)
+    service.ensure_bootstrapped()
+    driver.rows.clear()
+
+    with pytest.raises(RuntimeError, match="已保留本地数据"):
+        service.sync_from_google()
+    assert repository.google_count() == 1
 
 
 def test_new_record_stays_in_sync_with_master_sheet() -> None:

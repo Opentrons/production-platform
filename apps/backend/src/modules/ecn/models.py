@@ -101,9 +101,13 @@ class EcnSyncCheckResponse(BaseModel):
     source_url: str
 
 
+EcnScanLimit = Literal[0, 10, 50, 100, 200]
+
+
 class EcnMonitorSettings(BaseModel):
     enabled: bool = False
     interval_minutes: int = Field(default=1440, ge=5, le=10080)
+    scan_limit: EcnScanLimit = 0
     scan_items: list[str] = Field(default_factory=list)
     updated_at: datetime | None = None
     last_run_at: datetime | None = None
@@ -132,6 +136,7 @@ class EcnRiskScanResult(BaseModel):
     started_at: datetime
     finished_at: datetime
     trigger: str
+    scan_limit: EcnScanLimit = 0
     selected_items: list[str] = Field(default_factory=list)
     sync_records: list[dict] = Field(default_factory=list)
     process: list[str] = Field(default_factory=list)

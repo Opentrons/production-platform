@@ -117,6 +117,9 @@ export interface RobotInstrumentVersion {
 }
 
 export interface RobotVersionTestEntry {
+  duro_component_id?: string
+  duro_product_id?: string
+  duro_parent_id?: string
   test_name: string
   sn: string
   robot_ip: string
@@ -124,6 +127,7 @@ export interface RobotVersionTestEntry {
   test_commit_hash?: string
   test_commit_id?: string
   queried_at: string
+  queried_by?: string
   robot?: Record<string, unknown>
   subsystems?: RobotSubsystemVersion[]
   instrument?: RobotInstrumentVersion
@@ -135,6 +139,7 @@ export interface RobotVersionHistoryRecord {
   sn: string
   product_type: RobotVersionProductType
   product_name: string
+  queried_by?: string
   robot_ip: string
   tests: Record<string, RobotVersionTestEntry>
   created_at: string
@@ -160,9 +165,16 @@ export interface RobotVersionCaptureResponse {
   record: RobotVersionHistoryRecord
 }
 
+export interface PendingBarcodeCapture {
+  requires_barcode: true
+  capture_id: string
+  barcode_reason?: 'z_stage' | 'missing'
+}
+
 export type RobotVersionComparisonField = 'test_version' | 'app_version' | 'firmware'
 
 export interface RobotVersionComparisonRule {
+  duro_component_ids?: string[]
   _id: string
   product_type: RobotVersionProductType
   product_name: string
@@ -640,14 +652,23 @@ export const robotApi = {
   getRobotDetail: (ip: string, port?: number) => api.get<RobotInfo>(`/robot/${ip}`, { params: { port } }),
   getVersionProducts: () =>
     api.get<{ products: RobotVersionProduct[] }>('/robots/version-products'),
-  getCurrentVersions: (ip: string, port?: number) =>
-    api.get<RobotCurrentVersionsResponse>(`/robots/${encodeURIComponent(ip)}/versions/current`, { params: { port } }),
+  getCurrentVersions: (ip: string, port?: number, use_ssh = false) =>
+    api.get<RobotCurrentVersionsResponse>(`/robots/${encodeURIComponent(ip)}/versions/current`, {
+      params: { port, use_ssh }, timeout: 90000,
+    }),
   captureVersion: (payload: {
+    duro_component_id?: string
+    use_ssh?: boolean
+    duro_product_id?: string
+    duro_parent_id?: string
     ip: string
     port?: number
     product_type: RobotVersionProductType
     test_name: string
-  }) => api.post<RobotVersionCaptureResponse>('/robots/version-records', payload, { timeout: 0 }),
+    queried_by: string
+  }) => api.post<RobotVersionCaptureResponse | PendingBarcodeCapture>('/robots/version-records', payload, { timeout: 0 }),
+  completeVersionBarcode: (capture_id: string, barcode: string) =>
+    api.post<RobotVersionCaptureResponse>('/robots/version-records/barcode', { capture_id, barcode }),
   getVersionHistory: (params?: { page?: number; page_size?: number }) =>
     api.get<RobotVersionHistoryResponse>('/robots/version-history', { params }),
   deleteVersionHistoryRecord: (recordId: string) =>

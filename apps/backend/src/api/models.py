@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from ipaddress import IPv4Address
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class UploadDataRequest(BaseModel):
@@ -448,7 +449,8 @@ class RobotSshCommandUpdateRequest(RobotSshCommandCreateRequest):
 
 
 class RobotVersionCaptureRequest(BaseModel):
-    ip: str = Field(min_length=1, max_length=255)
+    ip: IPv4Address
+    use_ssh: bool = False
     port: int = Field(default=31950, ge=1, le=65535)
     product_type: Literal[
         "robot",
@@ -458,7 +460,24 @@ class RobotVersionCaptureRequest(BaseModel):
         "pipette_96_channels_1000ul",
         "gripper",
     ]
-    test_name: str = Field(min_length=1, max_length=200)
+    test_name: str = Field(min_length=1, max_length=500)
+    duro_component_id: str | None = Field(default=None, min_length=1, max_length=255)
+    queried_by: str = Field(min_length=1, max_length=120, pattern=r"\S")
+    duro_product_id: str | None = Field(default=None, min_length=1, max_length=255)
+    duro_parent_id: str | None = Field(default=None, min_length=1, max_length=255)
+
+    @model_validator(mode="after")
+    def validate_duro_selection(self) -> RobotVersionCaptureRequest:
+        if bool(self.duro_product_id) != bool(self.duro_parent_id):
+            raise ValueError("Duro product and parent must be provided together")
+        if self.duro_component_id and not self.duro_product_id:
+            raise ValueError("Duro component requires a product and parent")
+        return self
+
+
+class RobotVersionBarcodeRequest(BaseModel):
+    capture_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    barcode: str = Field(min_length=1, max_length=128)
 
 
 class RobotVersionComparisonRuleRequest(BaseModel):
@@ -476,6 +495,7 @@ class RobotVersionComparisonRuleRequest(BaseModel):
     duro_parent_id: str = Field(min_length=1, max_length=255)
     duro_parent_label: str = Field(min_length=1, max_length=500)
     test_names: list[str] = Field(min_length=1, max_length=50)
+    duro_component_ids: list[str] = Field(default_factory=list, max_length=50)
     fields: list[Literal["test_version", "app_version", "firmware"]] = Field(min_length=1, max_length=3)
 
 

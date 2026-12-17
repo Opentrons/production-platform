@@ -61,6 +61,7 @@ async def list_ecn_records(
             page=page,
             page_size=page_size,
             sort_order=sort_order,
+            bootstrap=False,
             refresh_issued_dates=False,
             table=table,
         )
