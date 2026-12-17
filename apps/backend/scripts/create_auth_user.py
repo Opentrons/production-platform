@@ -23,7 +23,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    password = getpass.getpass("Password (minimum 12 characters): ")
+    password = getpass.getpass("Password (minimum 6 characters): ")
     confirmation = getpass.getpass("Confirm password: ")
     if password != confirmation:
         raise SystemExit("Passwords do not match")

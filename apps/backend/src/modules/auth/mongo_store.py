@@ -7,6 +7,7 @@ from threading import RLock
 from typing import Any
 from uuid import uuid4
 
+from modules.auth.permissions import default_permissions, merge_permissions
 from modules.auth.store import AuthSession, AuthUser, from_timestamp, to_timestamp, utc_now
 
 
@@ -15,6 +16,7 @@ class MongoAuthStore:
 
     USERS = "auth_users"
     SESSIONS = "auth_sessions"
+    SETTINGS = "auth_settings"
 
     def __init__(self, database: Any) -> None:
         self._db = database
@@ -25,6 +27,9 @@ class MongoAuthStore:
 
     def _sessions(self):
         return self._db[self.SESSIONS]
+
+    def _settings(self):
+        return self._db[self.SETTINGS]
 
     def initialize(self) -> None:
         with self._lock:
@@ -213,6 +218,58 @@ class MongoAuthStore:
             return self.get_user_by_id(user_id)
         finally:
             locks.delete_one({'_id': 'roles', 'owner': owner})
+
+    def delete_user(self, user_id: str) -> None:
+        from pymongo import ReturnDocument
+        from pymongo.errors import DuplicateKeyError
+        from datetime import timedelta
+        locks = self._db['auth_locks']
+        owner = str(uuid4())
+        try:
+            locks.find_one_and_update(
+                {'_id': 'roles', 'expires_at': {'$lte': utc_now()}},
+                {'$set': {'owner': owner, 'expires_at': utc_now() + timedelta(seconds=30)}},
+                upsert=True, return_document=ReturnDocument.AFTER)
+        except DuplicateKeyError as exc:
+            raise ValueError('Another account change is in progress; please retry') from exc
+        try:
+            user = self.get_user_by_id(user_id)
+            if user is None:
+                raise LookupError('Account not found')
+            if user.role == 'admin' and self._users().count_documents({'role': 'admin', 'disabled': False}) <= 1:
+                raise ValueError('Cannot remove the last administrator')
+            with self._lock:
+                self._sessions().delete_many({'user_id': user_id})
+                self._users().delete_one({'_id': user_id})
+        finally:
+            locks.delete_one({'_id': 'roles', 'owner': owner})
+
+    def get_role_permissions(self) -> dict[str, list[str]]:
+        with self._lock:
+            document = self._settings().find_one({'_id': 'role_permissions'})
+        if not document:
+            return default_permissions()
+        stored = document.get('permissions')
+        if not isinstance(stored, dict):
+            return default_permissions()
+        return merge_permissions({
+            str(role): list(modules) if isinstance(modules, list) else []
+            for role, modules in stored.items()
+        })
+
+    def set_role_permissions(self, permissions: dict[str, list[str]]) -> dict[str, list[str]]:
+        merged = merge_permissions(permissions)
+        with self._lock:
+            self._settings().replace_one(
+                {'_id': 'role_permissions'},
+                {
+                    '_id': 'role_permissions',
+                    'permissions': merged,
+                    'updated_at': to_timestamp(utc_now()),
+                },
+                upsert=True,
+            )
+        return merged
 
     def reserve_reset(self, email: str, digest: str, ip: str, now: float) -> AuthUser | None:
         from pymongo.errors import DuplicateKeyError

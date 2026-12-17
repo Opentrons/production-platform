@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from uuid import uuid4
+
+from modules.auth.permissions import default_permissions, merge_permissions
 
 
 def utc_now() -> datetime:
@@ -95,6 +98,12 @@ class AuthStore:
                     ON auth_sessions(user_id);
                 CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at
                     ON auth_sessions(expires_at);
+
+                CREATE TABLE IF NOT EXISTS auth_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -267,6 +276,53 @@ class AuthStore:
                 connection.execute('UPDATE auth_users SET role = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?',
                                    (role, to_timestamp(utc_now()), user_id))
         return self.get_user_by_id(user_id)
+
+    def delete_user(self, user_id: str) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            row = connection.execute('SELECT * FROM auth_users WHERE id = ?', (user_id,)).fetchone()
+            if row is None:
+                raise LookupError('Account not found')
+            if row['role'] == 'admin':
+                count = connection.execute(
+                    "SELECT COUNT(*) FROM auth_users WHERE role = 'admin' AND disabled = 0"
+                ).fetchone()[0]
+                if count <= 1:
+                    raise ValueError('Cannot remove the last administrator')
+            connection.execute('DELETE FROM auth_sessions WHERE user_id = ?', (user_id,))
+            connection.execute('DELETE FROM auth_users WHERE id = ?', (user_id,))
+
+    def get_role_permissions(self) -> dict[str, list[str]]:
+        with self._lock, self._connect() as connection:
+            row = connection.execute(
+                "SELECT value FROM auth_settings WHERE key = 'role_permissions'"
+            ).fetchone()
+        if row is None:
+            return default_permissions()
+        try:
+            stored = json.loads(row['value'])
+        except (TypeError, json.JSONDecodeError):
+            return default_permissions()
+        if not isinstance(stored, dict):
+            return default_permissions()
+        return merge_permissions({
+            str(role): list(modules) if isinstance(modules, list) else []
+            for role, modules in stored.items()
+        })
+
+    def set_role_permissions(self, permissions: dict[str, list[str]]) -> dict[str, list[str]]:
+        merged = merge_permissions(permissions)
+        payload = json.dumps(merged, ensure_ascii=True, sort_keys=True)
+        now = to_timestamp(utc_now())
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO auth_settings (key, value, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                ('role_permissions', payload, now),
+            )
+        return merged
 
     def reserve_reset(self, email: str, digest: str, ip: str, now: float) -> AuthUser | None:
         import json

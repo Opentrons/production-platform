@@ -8,7 +8,7 @@
       <label>{{ t('accounts.newPassword') }}<el-input v-model="password" type="password" autocomplete="new-password" show-password minlength="12" maxlength="256" required /></label>
       <label>{{ t('accounts.repeatPassword') }}<el-input v-model="repeat" type="password" autocomplete="new-password" show-password required /></label>
       <p v-if="message" role="status">{{ message }}</p>
-      <el-button native-type="submit" type="primary" :disabled="busy || code.length !== 6 || password.length < 12 || password !== repeat">{{ t('accounts.reset') }}</el-button>
+      <el-button native-type="submit" type="primary" :disabled="busy || code.length !== 6 || password.length < 6 || password !== repeat">{{ t('accounts.reset') }}</el-button>
     </form>
   </el-dialog>
 </template>

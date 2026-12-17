@@ -67,20 +67,33 @@ def test_bootstrap_preserves_passwords_and_roles(service):
     assert account.role == 'engineer'
 
 
+def account_payload(email='Engineer.Name@example.com', role='engineer', **overrides):
+    payload = {
+        'email': email,
+        'display_name': email.split('@')[0],
+        'role': role,
+        'password': 'correct-password-123',
+        'password_confirm': 'correct-password-123',
+    }
+    payload.update(overrides)
+    return payload
+
+
 def test_accounts_admin_csrf_duplicates_and_roles(service, client):
     user(service)
     assert client.get('/api/auth/accounts').status_code == 401
     headers = login(client)
-    payload = {'email': 'Engineer.Name@example.com', 'role': 'engineer'}
+    payload = account_payload()
     assert client.post('/api/auth/accounts', json=payload).status_code == 403
     created = client.post('/api/auth/accounts', json=payload, headers=headers)
     assert created.status_code == 201
     assert 'password_hash' not in created.json()
-    assert service.authenticate(payload['email'].lower(), 'Engineer.Name').role == 'engineer'
+    assert created.json()['display_name'] == 'Engineer.Name'
+    assert service.authenticate(payload['email'].lower(), 'correct-password-123').role == 'engineer'
     payload['email'] = payload['email'].lower()
     assert client.post('/api/auth/accounts', json=payload, headers=headers).status_code == 409
-    assert client.post('/api/auth/accounts', json={'email': 'bad', 'role': 'engineer'}, headers=headers).status_code == 422
-    assert client.post('/api/auth/accounts', json={'email': 'new@example.com', 'role': 'superuser'}, headers=headers).status_code == 422
+    assert client.post('/api/auth/accounts', json=account_payload(email='bad'), headers=headers).status_code == 422
+    assert client.post('/api/auth/accounts', json=account_payload(email='new@example.com', role='superuser'), headers=headers).status_code == 422
     changed = client.patch('/api/auth/accounts/' + created.json()['id'], json={'role': 'guest'}, headers=headers)
     assert changed.status_code == 200
     assert changed.json()['role'] == 'guest'
@@ -92,8 +105,56 @@ def test_other_roles_cannot_manage_accounts(service, client, role):
     account = user(service, role=role)
     headers = login(client)
     assert client.get('/api/auth/accounts').status_code == 403
-    assert client.post('/api/auth/accounts', json={'email': 'new@example.com'}, headers=headers).status_code == 403
+    assert client.post('/api/auth/accounts', json=account_payload(email='new@example.com'), headers=headers).status_code == 403
     assert client.patch('/api/auth/accounts/' + account.id, json={'role': 'admin'}, headers=headers).status_code == 403
+
+
+def test_self_register_and_admin_delete(service, client):
+    user(service)
+    headers = login(client)
+    registered = client.post('/api/auth/register', json=account_payload(email='op@example.com', role='operator', display_name='产线操作员'))
+    assert registered.status_code == 201
+    assert registered.json()['role'] == 'operator'
+    assert service.authenticate('op@example.com', 'correct-password-123').display_name == '产线操作员'
+    assert client.post('/api/auth/register', json=account_payload(email='boss@example.com', role='admin')).status_code == 422
+    assert client.post('/api/auth/register', json=account_payload(
+        email='mismatch@example.com', password_confirm='different-password-12'
+    )).status_code == 422
+    deleted = client.delete('/api/auth/accounts/' + registered.json()['id'], headers=headers)
+    assert deleted.status_code == 204
+    assert service.store.get_user_by_username('op@example.com') is None
+
+
+def test_role_permissions_defaults_and_update(service, client):
+    admin = user(service)
+    headers = login(client)
+    result = client.get('/api/auth/permissions')
+    assert result.status_code == 200
+    body = result.json()
+    assert 'product_line_tests' in body['modules']
+    assert body['permissions']['operator'] == ['product_line_tests']
+    assert 'account_management' not in body['permissions']['engineer']
+    assert 'account_management' in body['effective']
+    updated = client.put('/api/auth/permissions', json={
+        'permissions': {
+            'operator': ['product_line_tests', 'downloads'],
+            'engineer': ['product_line_tests', 'dashboard', 'versions'],
+            'guest': [],
+            'admin': ['product_line_tests'],
+        }
+    }, headers=headers)
+    assert updated.status_code == 200
+    permissions = updated.json()['permissions']
+    assert permissions['operator'] == ['product_line_tests', 'downloads']
+    assert 'account_management' in permissions['admin']
+    assert 'access_permissions' in permissions['admin']
+    operator = user(service, role='operator', email='floor@example.com')
+    login(client, operator.username)
+    operator_view = client.get('/api/auth/permissions')
+    assert operator_view.status_code == 200
+    assert operator_view.json()['effective'] == ['product_line_tests', 'downloads']
+    assert client.put('/api/auth/permissions', json={'permissions': {'operator': []}}).status_code == 403
+    assert admin.role == 'admin'
 
 
 def test_last_admin_and_role_revocation(service):

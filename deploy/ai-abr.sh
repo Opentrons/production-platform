@@ -39,12 +39,7 @@ if ! command -v "$PYTHON" >/dev/null 2>&1; then
     exit 1
 fi
 
-mkdir -p \
-    "$STATE_DIR" \
-    "$AI_ABR_ROOT/sandbox/logs" \
-    "$AI_ABR_ROOT/sandbox/summaries" \
-    "$AI_ABR_ROOT/sandbox/workspaces" \
-    "$AI_ABR_ROOT/sandbox/bin"
+mkdir -p "$STATE_DIR"
 chmod 755 "$STATE_DIR"
 
 if [ ! -f "$ENV_FILE" ]; then
@@ -96,9 +91,6 @@ else
     fi
     "$VENV_DIR/bin/pip" install -r "$AI_ABR_ROOT/requirements.txt"
 fi
-
-PYTHONPATH="$AI_ABR_ROOT" ABR_REPO="$AI_ABR_ROOT" ABR_STATE_DIR="$STATE_DIR" \
-    "$VENV_DIR/bin/python" -c "import abr_orchestrator.api, agent.agent_runner, agent.workspace, logs.log, logs.artifact_cache, logs.robot_logs, logs.token_count, monitor.incident, ticketing.jira"
 
 cat > "$SERVICE_FILE" <<UNIT
 [Unit]
