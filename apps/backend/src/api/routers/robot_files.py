@@ -9,6 +9,7 @@ from api.models import (
     RobotFileContentResponse,
     RobotFileListResponse,
     RobotFileWriteRequest,
+    RobotServerDownloadRequest,
     RobotTestingDataSelectionRequest,
 )
 from core.logging import get_logger
@@ -87,6 +88,22 @@ async def download_robot_file(ip: str, path: str):
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/robots/{ip}/files/download-to-server", response_model=RobotActionResponse)
+async def download_robot_file_to_server(ip: str, request: RobotServerDownloadRequest):
+    try:
+        data = await run_in_threadpool(
+            opentrons_control_service.download_robot_file_to_server,
+            ip,
+            request.path,
+            request.local_subfolder,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+    except OpentronsSshError as exc:
+        raise HTTPException(status_code=502, detail={"message": f"SSH 文件下载失败: {exc}"}) from exc
+    return RobotActionResponse(success=True, message="文件已保存到服务器", data=data)
 
 
 @router.get("/robots/{ip}/testing-data", response_model=RobotFileListResponse)

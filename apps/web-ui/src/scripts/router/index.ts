@@ -75,6 +75,65 @@ const routes: RouteRecordRaw[] = [
     meta: { standalone: true, titleKey: 'titles.defectSearch', favicon: TESTING_FAVICON },
   },
   {
+    path: '/production/aging-validation/gripper-pmi-lifetime',
+    name: 'GripperPmiLifetime',
+    component: () => import('@/views/production_modules/GripperPmiLifetimeView.vue'),
+    meta: { standalone: true, titleKey: 'titles.gripperPmiLifetime', favicon: TESTING_FAVICON },
+  },
+  {
+    path: '/production/aging-validation/dashboard',
+    name: 'LifetimeDashboard',
+    component: () => import('@/views/production_modules/LifetimeDashboardView.vue'),
+    meta: { standalone: true, titleKey: 'titles.lifetimeDashboard', favicon: TESTING_FAVICON },
+  },
+  {
+    path: '/production/aging-validation/gripper-devices',
+    name: 'GripperDevices',
+    component: () => import('@/views/production_modules/GripperDevicesView.vue'),
+    meta: { standalone: true, titleKey: 'titles.gripperTestOverview', favicon: TESTING_FAVICON },
+  },
+  {
+    path: '/production/aging-validation/ot3-pmi',
+    name: 'Ot3PmiOverview',
+    component: () => import('@/views/production_modules/Ot3PmiOverviewView.vue'),
+    meta: { standalone: true, titleKey: 'titles.ot3PmiOverview', favicon: TESTING_FAVICON },
+  },
+  {
+    path: '/production/aging-validation/ot3-pmi/upload',
+    name: 'Ot3PmiUpload',
+    component: () => import('@/views/production_modules/Ot3PmiUploadView.vue'),
+    meta: { standalone: true, titleKey: 'titles.ot3PmiOverview', favicon: TESTING_FAVICON },
+  },
+  {
+    path: '/production/aging-validation/ot3-pmi/monitor',
+    name: 'Ot3PmiMonitor',
+    component: () => import('@/views/production_modules/Ot3PmiMonitorView.vue'),
+    meta: { standalone: true, titleKey: 'titles.ot3PmiMonitor', favicon: TESTING_FAVICON },
+  },
+  {
+    path: '/production/aging-validation/device-details',
+    name: 'AgingDeviceDetails',
+    redirect: to => ({ name: 'GripperMachineMonitor', query: to.query, hash: to.hash }),
+  },
+  {
+    path: '/production/aging-validation/gripper-devices/monitor',
+    name: 'GripperMachineMonitor',
+    component: () => import('@/views/production_modules/GripperMachineMonitorView.vue'),
+    meta: { standalone: true, titleKey: 'titles.gripperMachineMonitor', favicon: TESTING_FAVICON },
+  },
+  {
+    path: '/production/aging-validation/scripts',
+    name: 'AgingScriptRunner',
+    component: () => import('@/views/production_modules/AgingScriptRunnerView.vue'),
+    meta: { standalone: true, titleKey: 'titles.agingScripts', favicon: TESTING_FAVICON },
+  },
+  {
+    path: '/production/aging-validation/ot3-download',
+    name: 'OT3DataDownload',
+    component: () => import('@/views/production_modules/OT3DataDownloadView.vue'),
+    meta: { standalone: true, titleKey: 'titles.ot3Download', favicon: TESTING_FAVICON },
+  },
+  {
     path: '/tools/bridge-gpt-token',
     name: 'BridgeGptToken',
     component: () => import('@/views/tools/BridgeGptTokenView.vue'),
@@ -169,6 +228,10 @@ const routes: RouteRecordRaw[] = [
     name: 'DataLinks',
     component: () => import('@/views/data/DataLinksView.vue'),
     meta: productionTestingMeta,
+  },
+  {
+    path: '/data/ot3-download',
+    redirect: to => ({ name: 'OT3DataDownload', query: to.query, hash: to.hash }),
   },
   {
     path: '/information/ecn',

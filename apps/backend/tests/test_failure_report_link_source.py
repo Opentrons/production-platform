@@ -99,6 +99,49 @@ def test_report_gid_must_exist_and_never_uses_another_tab():
         GoogleReportLinkSource(Driver(), spreadsheet_id="synthetic-catalog").read_identity(URL)
 
 
+def test_writeback_reads_the_requested_test_tab_even_if_link_points_to_summary():
+    class Workbook(Driver):
+        def get_sheet_metadata(self, spreadsheet_id):
+            return [{"sheetId": 8, "title": "Summary"}, {"sheetId": 9, "title": "Current/Speed Test"}]
+
+        def read_sheet_grid_ranges(self, spreadsheet_id, ranges):
+            assert ranges == ["'Current/Speed Test'!A1:D120"]
+            return [block(9, [
+                ["0", "META_DATA_START"], ["0", "test_device_id", "SN-A"],
+                ["0", "test_run_id", "run-A"], ["0", "META_DATA_END"],
+            ])]
+
+    source = GoogleReportLinkSource(Workbook(), spreadsheet_id="synthetic-catalog")
+    assert source.read_identity(URL, worksheet="Current/Speed Test") == {"sn": "SN-A", "report_run_id": "run-A"}
+
+
+def test_analysis_reads_explicit_failures_only_from_the_verified_run():
+    class Workbook(Driver):
+        def get_sheet_metadata(self, spreadsheet_id):
+            return [{"sheetId": 8, "title": "Assembly QC"}, {"sheetId": 9, "title": "Current/Speed Test"}]
+
+        def read_sheet_grid_ranges(self, spreadsheet_id, ranges):
+            assert ranges == ["'Assembly QC'!A1:AD2000", "'Current/Speed Test'!A1:AD2000"]
+            return [
+                block(8, [
+                    ["0", "META_DATA_START"], ["0", "test_device_id", "SN-A"],
+                    ["0", "test_run_id", "assembly-run"], ["0", "metadata-note", "FAIL"],
+                    ["0", "META_DATA_END"], ["0", "pressure", "5", "FAIL"], ["0", "encoder", "PASS"],
+                ]),
+                block(9, [
+                    ["0", "METADATA"], ["0", "pipette", "SN-A"], ["0", "date", "other-speed-run"],
+                    ["0", "-------"], ["0", "speed", "NG"],
+                ]),
+            ]
+
+    source = GoogleReportLinkSource(Workbook(), spreadsheet_id="synthetic-catalog")
+    runs = {"assembly_qc": "assembly-run", "current_speed": "expected-speed-run"}
+    rows = source.read_failed_rows(URL, "SN-A", runs, ["Assembly QC", "Current/Speed Test"])
+    assert [(row["tab"], row["row"], row["item"]) for row in rows] == [("Assembly QC", 6, "pressure")]
+    with pytest.raises(ValueError, match="SN"):
+        source.read_failed_rows(URL, "SN-B", runs, ["Assembly QC", "Current/Speed Test"])
+
+
 def test_changed_report_tab_headers_cannot_be_silently_skipped():
     class ChangedDriver(Driver):
         def read_sheet_grid_ranges(self, *_args):

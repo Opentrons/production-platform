@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import io
+import json
+import random
 import re
 import threading
+import time
+import logging
 from dataclasses import dataclass, field
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, TypeVar
@@ -23,6 +28,9 @@ from core.google.proxy import (
     build_google_service,
 )
 from core.google.proxy_manager import google_proxy_manager
+from core.google.sheet_upload import (
+    SheetWriteState, value_chunks, UPLOAD_MAX_BYTES, UPLOAD_MAX_ROWS, UPLOAD_MIN_BYTES, UPLOAD_MIN_ROWS,
+)
 from core.config import (
     GOOGLE_CREDENTIALS_PATH,
     GOOGLE_INTERACTIVE_AUTH,
@@ -91,6 +99,7 @@ class GoogleDriver:
         credentials_path: Path = GOOGLE_CREDENTIALS_PATH,
         service_account_path: Path | None = GOOGLE_SERVICE_ACCOUNT_PATH,
         allow_interactive_auth: bool = GOOGLE_INTERACTIVE_AUTH,
+        proxy_url: str | None = None,
     ) -> None:
         self.token_path = Path(token_path)
         self.credentials_path = Path(credentials_path)
@@ -104,9 +113,14 @@ class GoogleDriver:
         self._sheets_service = None
         self._proxy_url: str | None = None
         self._proxy_version = -1
+        self._upload_proxy: tuple[str | None, int] | None = None
+        self._upload_network_failures = 0
+        self._request_attempts = 0
+        self._proxy_override = proxy_url
 
-    def get_sheet_metadata(self, spreadsheet_id: str) -> list[dict[str, Any]]:
-        response = self._execute(
+    def get_sheet_metadata(self, spreadsheet_id: str, *, retry_safe: bool = False) -> list[dict[str, Any]]:
+        execute = self._execute_retryable if retry_safe else self._execute
+        response = execute(
             lambda: self._sheets_service.spreadsheets().get(
                 spreadsheetId=spreadsheet_id,
                 fields="sheets(properties(sheetId,title,index,sheetType,gridProperties))",
@@ -232,12 +246,14 @@ class GoogleDriver:
         self,
         spreadsheet_id: str,
         values_by_range: dict[str, str],
+        *, retry_safe: bool = False,
     ) -> None:
         """Write one value to each supplied A1 range in a single request."""
 
         if not values_by_range:
             return
-        self._execute(
+        execute = self._execute_retryable if retry_safe else self._execute
+        execute(
             lambda: self._sheets_service.spreadsheets().values().batchUpdate(
                 spreadsheetId=spreadsheet_id,
                 body={
@@ -253,6 +269,18 @@ class GoogleDriver:
                 },
             )
         )
+
+    def read_spreadsheet_ranges(self, spreadsheet_id: str, ranges: list[str]) -> list[list[list[str]]]:
+        """Read bounded report ranges together without fetching large raw-data sheets."""
+        result: list[list[list[str]]] = []
+        for start in range(0, len(ranges), 50):
+            batch = ranges[start:start + 50]
+            response = self._execute(lambda batch=batch: self._sheets_service.spreadsheets().values().batchGet(
+                spreadsheetId=spreadsheet_id, ranges=batch,
+                majorDimension="ROWS", valueRenderOption="FORMATTED_VALUE",
+            ))
+            result.extend(item.get("values", []) for item in response.get("valueRanges", []))
+        return result
 
     def delete_spreadsheet_row(self, spreadsheet_id: str, sheet_gid: int, row: int) -> None:
         """Delete one 1-based row from a sheet."""
@@ -277,6 +305,274 @@ class GoogleDriver:
         if not match:
             raise GoogleDriverError("写入 ECN 总表后无法确认新行号")
         return int(match.group(1))
+
+    def ensure_sheet(self, spreadsheet_id: str, sheet_title: str) -> None:
+        """Create a worksheet when it is missing and leave existing sheets unchanged."""
+        if self._find_sheet_metadata(spreadsheet_id, sheet_title) is not None:
+            return
+        self._execute(lambda: self._sheets_service.spreadsheets().batchUpdate(
+            spreadsheetId=spreadsheet_id,
+            body={"requests": [{"addSheet": {"properties": {"title": sheet_title}}}]},
+        ))
+
+    def replace_sheet_values(self, spreadsheet_id: str, sheet_title: str, values: list[list[str]], *,
+                             metadata: list[dict[str, Any]] | None = None,
+                             compact_columns: bool = False,
+                             state: SheetWriteState | None = None,
+                             on_progress: Callable[[int, int], None] | None = None) -> None:
+        """Write bounded, idempotent RAW ranges and resume confirmed chunks after failure."""
+        state = state if state is not None else SheetWriteState()
+        # Checkpoints created by the previous 1.5 MB implementation must also
+        # resume with the new limits; confirmed rows themselves are retained.
+        state.max_bytes = min(UPLOAD_MAX_BYTES, max(UPLOAD_MIN_BYTES, state.max_bytes))
+        state.max_rows = min(UPLOAD_MAX_ROWS, max(UPLOAD_MIN_ROWS, state.max_rows))
+        sheets = metadata if metadata is not None else self.get_sheet_metadata(spreadsheet_id)
+        existing = next((item for item in sheets if item.get('title') == sheet_title), None)
+        if state.finished and existing is not None:
+            return
+        if existing is None:
+            state.finished = False
+        quoted = self._quote_sheet_title(sheet_title)
+        required_rows = max(len(values), 1)
+        required_columns = max((len(row) for row in values), default=1)
+        if existing is None:
+            self._execute(lambda: self._sheets_service.spreadsheets().batchUpdate(
+                spreadsheetId=spreadsheet_id, body={'requests': [{'addSheet': {'properties': {
+                    'title': sheet_title, 'gridProperties': {'rowCount': required_rows, 'columnCount': required_columns},
+                }}}]},
+            ))
+            old_rows, old_columns = required_rows, required_columns
+            state.confirmed_rows = 0
+        else:
+            grid = existing.get('gridProperties') or {}
+            old_rows, old_columns = int(grid.get('rowCount') or 0), int(grid.get('columnCount') or 0)
+            growth = {key: value for key, value, current in [('rowCount', required_rows, old_rows),
+                      ('columnCount', required_columns, old_columns)] if value > current}
+            if compact_columns and required_columns < old_columns:
+                # Only opt-in raw-data replacement may drop obsolete columns.
+                # Release columns before row growth: Sheets can validate row
+                # expansion at the old width even in a combined properties update.
+                growth['columnCount'] = required_columns
+            if growth:
+                try:
+                    if compact_columns and required_columns < old_columns:
+                        self._execute_retryable(lambda: self._sheets_service.spreadsheets().batchUpdate(
+                            spreadsheetId=spreadsheet_id, body={'requests': [{'updateSheetProperties': {
+                                'properties': {'sheetId': existing['sheetId'], 'gridProperties': {'columnCount': required_columns}},
+                                'fields': 'gridProperties.columnCount',
+                            }}]},
+                        ))
+                    remaining_growth = {key: value for key, value in growth.items()
+                                        if key != 'columnCount' or value >= old_columns}
+                    if remaining_growth:
+                        self._execute_retryable(lambda: self._sheets_service.spreadsheets().batchUpdate(
+                            spreadsheetId=spreadsheet_id, body={'requests': [{'updateSheetProperties': {
+                                'properties': {'sheetId': existing['sheetId'], 'gridProperties': remaining_growth},
+                                'fields': ','.join(f'gridProperties.{key}' for key in remaining_growth),
+                            }}]},
+                        ))
+                except GoogleDriverError as exc:
+                    message = str(exc).lower()
+                    if ('单元格' in message and '限制' in message) or ('cell' in message and 'limit' in message):
+                        allocated = sum(int((s.get('gridProperties') or {}).get('rowCount') or 0)
+                                        * int((s.get('gridProperties') or {}).get('columnCount') or 0) for s in sheets)
+                        planned = allocated - old_rows * old_columns + max(old_rows, required_rows) * growth.get('columnCount', old_columns)
+                        raise GoogleDriverError(f'Google 表格单元格总量超限，无法扩展“{sheet_title}”。'
+                            f'工作簿已分配 {allocated:,} 个单元格，本次扩展后约 {planned:,} 个；'
+                            '请归档历史原始数据或释放空白网格后重试。本次扩容失败，未开始后续分块写入。') from exc
+                    raise
+                if compact_columns:
+                    # Removed columns no longer exist and must not appear in
+                    # the final stale-range clear (including resumed writes).
+                    old_columns = min(old_columns, required_columns)
+        end_column = self.column_name(required_columns)
+        if on_progress:
+            on_progress(state.confirmed_rows, len(values))
+        while state.confirmed_rows < len(values):
+            start, rows = next(value_chunks(values, start=state.confirmed_rows, max_bytes=state.max_bytes, max_rows=state.max_rows))
+            range_name = f'{quoted}!A{start + 1}:{end_column}{start + len(rows)}'
+            payload = {'majorDimension': 'ROWS', 'values': rows}
+            payload_bytes = len(json.dumps(payload).encode('utf-8'))
+            can_split = len(rows) > 1 and (state.max_bytes > UPLOAD_MIN_BYTES or state.max_rows > UPLOAD_MIN_ROWS)
+            started = time.monotonic()
+            before_attempts = self._request_attempts
+            try:
+                self._execute_retryable(lambda payload=payload, range_name=range_name: self._sheets_service.spreadsheets().values().update(
+                    spreadsheetId=spreadsheet_id, range=range_name, valueInputOption='RAW', body=payload,
+                ), split_on_timeout=can_split)
+            except GoogleDriverError as exc:
+                cause = exc.__cause__ or exc
+                if self._is_write_timeout(cause) and can_split:
+                    state.max_bytes = max(UPLOAD_MIN_BYTES, state.max_bytes // 2)
+                    state.max_rows = max(UPLOAD_MIN_ROWS, state.max_rows // 2)
+                    logging.getLogger(__name__).warning('Reducing Sheets chunk after write timeout sheet=%s confirmed_rows=%s max_rows=%s max_bytes=%s attempts=%s seconds=%.2f',
+                        sheet_title, state.confirmed_rows, state.max_rows, state.max_bytes,
+                        self._request_attempts - before_attempts, time.monotonic() - started)
+                    if on_progress:
+                        on_progress(state.confirmed_rows, len(values))
+                    continue
+                raise
+            state.confirmed_rows = start + len(rows)
+            logging.getLogger(__name__).info('Sheets chunk sheet=%s rows=%s/%s chunk_rows=%s bytes=%s attempts=%s seconds=%.2f',
+                sheet_title, state.confirmed_rows, len(values), len(rows), payload_bytes,
+                self._request_attempts - before_attempts, time.monotonic() - started)
+            if on_progress:
+                on_progress(state.confirmed_rows, len(values))
+        # Clear only obsolete tail cells, after new values are confirmed. Never clear the
+        # entire source before writing: retry must not erase already confirmed chunks.
+        stale_ranges = []
+        if old_rows > len(values):
+            stale_ranges.append(f'{quoted}!A{len(values) + 1}:{self.column_name(max(old_columns, required_columns))}{old_rows}')
+        if old_columns > required_columns and values:
+            stale_ranges.append(f'{quoted}!{self.column_name(required_columns + 1)}1:{self.column_name(old_columns)}{len(values)}')
+        if stale_ranges:
+            self._execute_retryable(lambda: self._sheets_service.spreadsheets().values().batchClear(
+                spreadsheetId=spreadsheet_id, body={'ranges': stale_ranges},
+            ))
+        state.finished = True
+
+    def trim_empty_sheet_columns(self, spreadsheet_id: str, sheet_title: str, keep_columns: int) -> int:
+        """Release only verified empty trailing columns; preserve formulas/notes.
+
+        Callers must limit this to their raw data sheets. Report sheets and
+        protected ranges are never candidates for automatic capacity recovery.
+        """
+        metadata = self._find_sheet_metadata(spreadsheet_id, sheet_title)
+        if not metadata or metadata.get('sheetType', 'GRID') != 'GRID' or keep_columns < 1:
+            return 0
+        grid = metadata.get('gridProperties') or {}
+        rows, columns = int(grid.get('rowCount') or 0), int(grid.get('columnCount') or 0)
+        if rows < 1 or columns <= keep_columns or int(grid.get('frozenColumnCount') or 0) > keep_columns:
+            return 0
+        range_name = f'{self._quote_sheet_title(sheet_title)}!{self.column_name(keep_columns+1)}1:{self.column_name(columns)}{rows}'
+        response = self._execute_retryable(lambda: self._sheets_service.spreadsheets().get(
+            spreadsheetId=spreadsheet_id, ranges=[range_name], includeGridData=True,
+            fields='sheets(properties(sheetId),protectedRanges,data(rowData(values(userEnteredValue,effectiveValue,note,dataValidation))))',
+        ))
+        sheets = response.get('sheets', [])
+        if len(sheets) != 1 or sheets[0].get('properties', {}).get('sheetId') != metadata['sheetId']:
+            return 0
+        sheet = sheets[0]
+        if sheet.get('protectedRanges'):
+            return 0
+        for block in sheet.get('data', []):
+            for row in block.get('rowData', []):
+                for cell in row.get('values', []):
+                    # A zero, False, or a formula evaluating to "" is content.
+                    if cell.get('userEnteredValue') or cell.get('effectiveValue') or cell.get('note') or cell.get('dataValidation'):
+                        return 0
+        self._execute_retryable(lambda: self._sheets_service.spreadsheets().batchUpdate(
+            spreadsheetId=spreadsheet_id, body={'requests': [{'updateSheetProperties': {
+                'properties': {'sheetId': metadata['sheetId'], 'gridProperties': {'columnCount': keep_columns}},
+                'fields': 'gridProperties.columnCount',
+            }}]},
+        ))
+        reclaimed = rows * (columns - keep_columns)
+        logging.getLogger(__name__).info('Released empty raw-sheet columns sheet=%s columns=%s->%s cells=%s',
+                                        sheet_title, columns, keep_columns, reclaimed)
+        return reclaimed
+
+    @staticmethod
+    def _is_write_timeout(exc: Exception) -> bool:
+        message = str(exc).lower()
+        return 'write operation timed out' in message or 'write timed out' in message
+
+    def _discard_services(self) -> None:
+        """Drop broken connections, retaining credentials and the pinned proxy."""
+        with self._lock:
+            for service in (self._drive_service, self._sheets_service):
+                transport = getattr(service, '_http', None)
+                session = getattr(transport, 'session', None)
+                close = getattr(session or transport, 'close', None)
+                if close:
+                    try:
+                        close()
+                    except Exception:
+                        pass
+            self._drive_service = self._sheets_service = None
+
+    def _execute_retryable(self, request_factory: Callable[[], Any], *, attempts: int = 4,
+                           split_on_timeout: bool = False) -> T:
+        """One retry policy; never call the legacy failover-and-retry wrapper."""
+        for attempt in range(attempts):
+            try:
+                with self._lock:
+                    self._ensure_services()
+                    self._request_attempts += 1
+                    result = request_factory().execute()
+                    self._upload_network_failures = 0
+                    return result
+            except GoogleConfigurationError:
+                raise
+            except Exception as exc:
+                cause = exc.__cause__ if isinstance(exc, GoogleDriverError) and exc.__cause__ else exc
+                retryable = self._should_retry(cause)
+                if retryable and not isinstance(cause, HttpError):
+                    self._discard_services()
+                    self._upload_network_failures += 1
+                    # Pin healthy connections; fail over only after repeated real
+                    # transport failures, rather than background GET latency scans.
+                    if self._upload_network_failures >= 2 and self._proxy_override is None:
+                        fallback = google_proxy_manager.failover(self._proxy_url)
+                        if fallback and self._upload_proxy is not None:
+                            self._upload_proxy = (fallback, google_proxy_manager.current()[1])
+                if not retryable or attempt == attempts - 1 or (split_on_timeout and self._is_write_timeout(cause)):
+                    if isinstance(exc, GoogleDriverError):
+                        raise
+                    raise GoogleDriverError(f'Google API 请求失败: {cause}') from cause
+                quota_error = isinstance(cause, HttpError) and getattr(cause.resp, 'status', 0) == 429
+                delay = min(15.0 * (attempt + 1), 60.0) if quota_error else min(8.0, 2.0**attempt + random.random())
+                retry_after = getattr(cause, 'resp', {}).get('retry-after') if isinstance(cause, HttpError) else None
+                if retry_after:
+                    try:
+                        delay = max(delay, min(60.0, float(retry_after)))
+                    except (ValueError, TypeError):
+                        pass
+                logging.getLogger(__name__).warning('Retrying Sheets write attempt=%s delay=%.1fs error=%s', attempt + 2, delay, type(cause).__name__)
+                time.sleep(delay)
+
+    def ensure_sheet_capacity(
+        self,
+        spreadsheet_id: str,
+        sheet_title: str,
+        *,
+        row_count: int,
+        column_count: int,
+    ) -> None:
+        """Expand a worksheet grid before writing a large range."""
+        metadata = self._find_sheet_metadata(spreadsheet_id, sheet_title)
+        if metadata is None:
+            raise GoogleDriverError(f"Google Sheet 工作表不存在: {sheet_title}")
+        properties: dict[str, Any] = {"sheetId": int(metadata["sheetId"])}
+        fields: list[str] = []
+        grid = metadata.get("gridProperties") or {}
+        current_rows = int(grid.get("rowCount") or 0)
+        current_columns = int(grid.get("columnCount") or 0)
+        if row_count > current_rows:
+            properties["gridProperties"] = {"rowCount": row_count}
+            fields.append("gridProperties.rowCount")
+        if column_count > current_columns:
+            properties.setdefault("gridProperties", {})["columnCount"] = column_count
+            fields.append("gridProperties.columnCount")
+        if not fields:
+            return
+        self._execute(lambda: self._sheets_service.spreadsheets().batchUpdate(
+            spreadsheetId=spreadsheet_id,
+            body={
+                "requests": [{
+                    "updateSheetProperties": {
+                        "properties": properties,
+                        "fields": ",".join(fields),
+                    }
+                }]
+            },
+        ))
+
+    def _find_sheet_metadata(self, spreadsheet_id: str, sheet_title: str) -> dict[str, Any] | None:
+        return next(
+            (item for item in self.get_sheet_metadata(spreadsheet_id) if str(item.get("title", "")) == sheet_title),
+            None,
+        )
 
     def write_spreadsheet_row(
         self,
@@ -711,9 +1007,22 @@ class GoogleDriver:
             _, done = downloader.next_chunk()
         return buffer.getvalue()
 
+    @contextmanager
+    def upload_session(self):
+        """Reuse this worker's connections and pin its proxy for one upload."""
+        with self._lock:
+            self._ensure_services()
+            self._upload_proxy = (self._proxy_url, self._proxy_version)
+            self._upload_network_failures = 0
+        try:
+            yield self
+        finally:
+            self._upload_proxy = None
+
     def _ensure_services(self, force: bool = False) -> None:
         with self._lock:
-            proxy_url, proxy_version = google_proxy_manager.current()
+            default_proxy = (self._proxy_override, 0) if self._proxy_override is not None else google_proxy_manager.current()
+            proxy_url, proxy_version = self._upload_proxy if self._upload_proxy is not None else default_proxy
             if (
                 not force
                 and self._drive_service is not None
@@ -721,9 +1030,11 @@ class GoogleDriver:
                 and proxy_version == self._proxy_version
             ):
                 return
+            self._discard_services()
             self._proxy_url = proxy_url
             self._proxy_version = proxy_version
-            self._credentials = self._load_credentials(self._proxy_url)
+            if self._credentials is None or not self._credentials.valid:
+                self._credentials = self._load_credentials(self._proxy_url)
             self._drive_service = build_google_service(
                 "drive",
                 "v3",
@@ -736,6 +1047,16 @@ class GoogleDriver:
                 self._credentials,
                 proxy_url=self._proxy_url,
             )
+            if self._proxy_override is not None:
+                # requests otherwise lets HTTP(S)_PROXY from the server process
+                # override Session.proxies, defeating the explicit comparison.
+                for service in (self._drive_service, self._sheets_service):
+                    session = getattr(getattr(service, '_http', None), 'session', None)
+                    if session is not None:
+                        session.trust_env = False
+                        auth_session = getattr(getattr(session, '_auth_request', None), 'session', None)
+                        if auth_session is not None:
+                            auth_session.trust_env = False
 
     def _load_credentials(self, proxy_url: str | None) -> GoogleCredentials:
         if self.service_account_path is not None and self.service_account_path.exists():
@@ -749,7 +1070,10 @@ class GoogleDriver:
             credentials = Credentials.from_authorized_user_file(self.token_path, GOOGLE_SCOPES)
 
         if credentials and credentials.expired and credentials.refresh_token:
-            credentials.refresh(build_auth_request(proxy_url))
+            auth_request = build_auth_request(proxy_url)
+            if self._proxy_override is not None and hasattr(auth_request, 'session'):
+                auth_request.session.trust_env = False
+            credentials.refresh(auth_request)
             self._save_credentials(credentials)
 
         if credentials and credentials.valid:
@@ -774,6 +1098,12 @@ class GoogleDriver:
         self.token_path.write_text(credentials.to_json(), encoding="utf-8")
 
     def _execute(self, request_factory: Callable[[], Any]) -> T:
+        # httplib2 transports are not thread-safe. Protect legacy shared clients;
+        # lifetime workers use independent clients for bounded file concurrency.
+        with self._lock:
+            return self._execute_locked(request_factory)
+
+    def _execute_locked(self, request_factory: Callable[[], Any]) -> T:
         self._ensure_services()
         try:
             return request_factory().execute()

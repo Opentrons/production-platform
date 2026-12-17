@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import posixpath
+from pathlib import Path
 from typing import Any
 
 import core.config as setting
@@ -271,6 +272,30 @@ def delete_robot_file(ip: str, path: str) -> dict[str, Any]:
 
 def download_robot_file(ip: str, path: str) -> tuple[str, bytes, str]:
     return OpentronsFileService(ip).download_file(path)
+
+
+def download_robot_file_to_server(ip: str, path: str, local_subfolder: str = "") -> dict[str, Any]:
+    remote_path = posixpath.normpath(str(path).strip())
+    if not remote_path.startswith("/") or remote_path == "/":
+        raise ValueError("OT3 文件路径必须是绝对路径")
+
+    relative_folder = str(local_subfolder or "").strip().replace("\\", "/")
+    if relative_folder and (relative_folder.startswith("/") or any(part in {"", ".", ".."} for part in relative_folder.split("/"))):
+        raise ValueError("本地子文件夹必须是 LifetimeTestData 下的相对路径")
+
+    root = Path(setting.LIFETIME_TEST_DATA_DIR).resolve()
+    destination_dir = (root / relative_folder).resolve()
+    if root != destination_dir and root not in destination_dir.parents:
+        raise ValueError("本地子文件夹不能离开 LifetimeTestData")
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    destination = destination_dir / Path(remote_path).name
+    copied = OpentronsSshClient(ip).download_path_to_local(remote_path, str(destination))
+    return {
+        "remote_path": remote_path,
+        "local_path": str(destination),
+        "root_path": str(root),
+        **copied,
+    }
 
 
 def _normalize_testing_data_path(path: str | None, *, allow_root: bool) -> str:

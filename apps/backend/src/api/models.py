@@ -645,6 +645,17 @@ class RobotTestingDataSelectionRequest(BaseModel):
     paths: list[str] = Field(min_length=1, max_length=500)
 
 
+class RobotServerDownloadRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    local_subfolder: str = Field(default="", max_length=512)
+
+
+class GripperPmiLifetimeResponse(BaseModel):
+    success: bool = True
+    message: str
+    data: dict[str, Any]
+
+
 class RobotActionResponse(BaseModel):
     success: bool = True
     message: str | None = None

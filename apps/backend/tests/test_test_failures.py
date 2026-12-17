@@ -5,16 +5,22 @@ import os
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 
+import mongomock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from modules.auth.dependencies import ACCESS_COOKIE_NAME, CSRF_COOKIE_NAME, get_auth_service
 from modules.auth.service import AuthService
-from modules.test_failures import routes, scanner
+from modules.data_analysis import data as collection_data
+from modules.test_failures import routes, scanner, scheduler, writeback
 from modules.test_failures.service import ConflictError, NotFoundError, TestFailureService as FailureService
+from modules.uploads.handler.upload import UploadData
 
 
 PREFIX = "/api/defect-search/test-failures"
@@ -425,6 +431,47 @@ def test_date_mode_and_failure_kind_facets_require_one_matching_report(categoriz
     assert no_match["total"] == 0
     assert no_match["facets"]["all"] == counts(0, 0, 0)
     assert all(value == counts(0, 0, 0) for value in product_counts(no_match).values())
+
+
+def test_failure_page_applies_date_cutoff_only_to_reports_without_logs(evidence):
+    from modules.test_failures.service import FIRST_VISIBLE_TEST_DATE
+
+    root, database_path, _ = evidence
+    service = FailureService(root, database_path, stable_seconds=0, first_visible_test_date=FIRST_VISIBLE_TEST_DATE)
+    for name, timestamp in (
+        ("before", "2026-11-01T15:59:59Z"),
+        ("with-log", "2026-11-01T15:59:58Z"),
+        ("after", "2026-11-01T16:00:00Z"),
+    ):
+        path = write_device_report(root, serial="P50M-MIXED-DATES", product="P50M", name=name,
+                                   report_run_id=f"fixture-{name}", test_time=timestamp, description=f"{name} cutoff")
+        if name == "with-log":
+            path.with_suffix(".log").write_text(readable_log(json.loads(path.read_text())), encoding="utf-8")
+    log_only = write_device_report(root, serial="P50M-LOG-ONLY", product="P50M", name="historical",
+                                   test_time="2026-10-01T00:00:00Z")
+    log_only.with_suffix(".log").write_text(readable_log(json.loads(log_only.read_text())), encoding="utf-8")
+    log_only.unlink()
+    service.scan()
+    database = mongomock.MongoClient().test_data
+    database.pipette_8ch_assembly_qc.insert_many([
+        {"sn": "P50M-MONGO-OLD", "failure": "Leak", "test_time": "2026-11-01T23:59:59+08:00"},
+        {"sn": "P50M-MONGO-NEW", "failure": "Leak", "test_time": "2026-11-02T00:00:00+08:00"},
+        {"sn": "P50M-MONGO-UNDATED", "failure": "Leak"},
+    ])
+    service.refresh_mongo_reports(database)
+
+    result = service.list_devices(confirmation="pending")
+    assert {device["sn"] for device in result["devices"]} == {"P50M-MIXED-DATES", "P50M-LOG-ONLY", "P50M-MONGO-NEW"}
+    assert result["summary"]["reports"] == 4
+    assert service.list_devices(date_to="2026-11-01")["total"] == 2
+    assert service.list_devices(date_from="2026-11-02")["total"] == 2
+
+    folder = next(device for device in result["devices"] if device["sn"] == "P50M-MIXED-DATES")
+    assert folder["summary"] == ["after cutoff", "with-log cutoff"]
+    assert folder["report_count"] == 2
+    confirm(service, folder)
+    history = service.list_confirmations(folder["id"])["items"]
+    assert {item["report_id"] for item in history[0]["coverage"]} == {report["id"] for report in folder["reports"]}
 
 
 def test_confirmation_and_new_failure_move_facet_counts_without_double_counting_device(categorized_evidence):
@@ -1005,6 +1052,356 @@ def test_viewer_can_read_but_cannot_scan_or_confirm(api):
         "text": "Attempted viewer confirmation", "version": device["version"],
     }).status_code == 403
     assert service.list_confirmations(device["id"])["items"] == []
+
+
+def test_writeback_updates_only_the_exact_failed_run_and_is_idempotent(api, monkeypatch):
+    client, auth, service = api
+    database = mongomock.MongoClient().test_data
+    monkeypatch.setattr(writeback, "get_data_database", lambda: database)
+    monkeypatch.setattr(collection_data, "get_data_database", lambda: database)
+    collection = database.pipette_8ch_assembly_qc
+    old_time = datetime(2026, 10, 29)
+    target = collection.insert_one({
+        "sn": SERIAL, "assembly_qc_run_id": REPORT_RUN_ID, "total_result": "FAIL",
+        "failure": "Original failure text", "failures": "N/A", "update_time": old_time,
+    }).inserted_id
+    retry = collection.insert_one({
+        "sn": SERIAL, "assembly_qc_run_id": "other-run", "total_result": "PASS", "failures": "N/A", "update_time": old_time,
+    }).inserted_id
+    report = service.get_report(only_report(service)["id"])
+    endpoint = PREFIX + f"/reports/{report['id']}/confirmation-writeback"
+    body = {"report_revision": report["revision"], "evidence_version": report["evidence_version"]}
+    _, viewer = session_for(auth, "viewer", role="viewer")
+    _, editor = session_for(auth)
+
+    assert client.post(endpoint, json=body, headers=bearer(viewer)).status_code == 403
+    assert client.post(endpoint, json={**body, "evidence_version": "stale"}, headers=bearer(editor)).status_code == 409
+    before = collection.find_one({"_id": target})
+    response = client.post(endpoint, json=body, headers=bearer(editor))
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "written"
+    first_write = collection.find_one({"_id": target})
+    timestamps = {key: first_write[key] for key in ("sync_updated_at", "repair_confirmation_updated_at")}
+    assert all(isinstance(value, datetime) and value > old_time for value in timestamps.values())
+    assert first_write == before | {"repair_confirmation": None, "repair_confirmed_by": None} | timestamps
+    other_run = collection.find_one({"_id": retry})
+    assert other_run["update_time"] == old_time
+    assert "failure" not in other_run
+
+    page = collection_data.get_collection_data_cursor(collection.name, start_date=first_write["update_time"].isoformat())
+    item = next(item for item in page["data"] if item["total_result"] == "FAIL")
+    assert item["failure"] == first_write["failure"]
+    synced = collection_data.get_collection_data_cursor(
+        collection.name, time_field="sync_updated_at", start_date=(datetime.utcnow() + timedelta(days=1)).isoformat(),
+    )
+    assert synced["data"] == []
+    synced = collection_data.get_collection_data_cursor(
+        collection.name, time_field="sync_updated_at", start_date=old_time.replace(day=30).isoformat(),
+    )
+    assert len(synced["data"]) == 1
+    assert synced["data"][0]["repair_confirmation"] is None
+    assert client.post(endpoint, json=body, headers=bearer(editor)).json()["status"] == "unchanged"
+    assert collection.find_one({"_id": target}) == first_write
+
+
+def test_uploaded_failure_without_archive_can_be_analyzed_and_confirmed(api, tmp_path, monkeypatch):
+    from modules.test_failures import analysis
+
+    client, auth, legacy = api
+    # Exercise the production MongoDB view with an existing local archive.
+    service = FailureService(legacy.root, legacy.repository.path, stable_seconds=0, mongo_reports=True)
+    client.app.dependency_overrides[routes.get_service] = lambda: service
+    database = mongomock.MongoClient().test_data
+    collection = database.pipette_8ch_assembly_qc
+    link = "https://docs.google.com/spreadsheets/d/synthetic-test-report/edit"
+    target = collection.insert_one({
+        "sn": "P50M-REPORT-ONLY", "model": "P50M", "total_result": "PASS",
+        "failure": "Pressure test failed", "assembly_qc_run_id": "run-26-11-24-05-00-00", "csv_link": link,
+    }).inserted_id
+    collection.insert_many([
+        {"sn": "P50M-NA", "failure": " NA "},
+        {"sn": "P50M-N-A", "failure": "n/A", "failures": "Ignored legacy value"},
+        {"sn": "P50M-LEGACY", "failures": "Leak test failed"},
+        {"sn": SERIAL, "model": "P1000M", "failure": "Archived failure", "assembly_qc_run_id": REPORT_RUN_ID, "csv_link": link},
+    ])
+    service.refresh_mongo_reports(database)
+    _, editor = session_for(auth)
+    headers = bearer(editor)
+    pending = client.get(PREFIX + "/devices?confirmation=pending", headers=headers).json()["devices"]
+    assert {item["sn"] for item in pending} == {SERIAL, "P50M-REPORT-ONLY", "P50M-LEGACY"}
+    assert sum(item["sn"] == SERIAL for item in pending) == 1
+    archived = next(item for item in pending if item["sn"] == SERIAL)["reports"][0]
+    assert archived["source_format"] == "test_report"
+    assert archived["report_url"] == link
+    device = next(item for item in pending if item["sn"] == "P50M-REPORT-ONLY")
+    report = service.get_report(device["reports"][0]["id"])
+    assert report["source_format"] == "test_report"
+    assert report["report_url"] == link
+    assert report["test_result"] == "PASS"
+    assert "mongo_record" not in report
+    assert not any(item["available"] for item in report["attachments"])
+
+    class ReportSource:
+        def read_failed_rows(self, url, sn, runs, tabs):
+            assert (url, sn, runs["assembly_qc"]) == (link, "P50M-REPORT-ONLY", "run-26-11-24-05-00-00")
+            assert "Assembly QC" in tabs
+            return [{"tab": "Assembly QC", "row": 75, "item": "pressure-check", "values": ["pressure-check", "FAIL"]}]
+
+    monkeypatch.setattr(analysis, "GoogleReportLinkSource", ReportSource)
+    analyzer = analysis.FailureAnalysisService(service, tmp_path / "analysis")
+    assert analyzer.status(archived["id"])["mode"] == "test_report"
+    assert analyzer.status(report["id"])["status"] == "idle"
+    assert analyzer.request(report["id"], report["revision"])["status"] == "running"
+    analyzer._thread.join(timeout=5)
+    result = analyzer.status(report["id"])
+    assert result["status"] == "complete"
+    assert result["mode"] == "test_report"
+    assert result["result"]["evidence"]["deterministic_findings"][0]["observed"] == "pressure-check"
+
+    confirmation = client.post(
+        PREFIX + f"/devices/{device['id']}/confirmations", headers=headers,
+        json={"text": "Checked and reseated the pressure fixture", "version": device["version"],
+              "confirmed_by_name": "胡金涌_Andy"},
+    )
+    assert confirmation.status_code == 201
+    before = collection.find_one({"_id": target})
+    assert writeback.write_confirmation(service, report["id"], report["revision"], report["evidence_version"],
+                                        database=database)["status"] == "written"
+    assert collection.find_one({"_id": target}) == before | {
+        "repair_confirmation": "Checked and reseated the pressure fixture", "repair_confirmed_by": "胡金涌_Andy",
+        **{key: collection.find_one({"_id": target})[key]
+           for key in ("sync_updated_at", "repair_confirmation_updated_at")},
+    }
+    service.refresh_mongo_reports(database)
+    confirmed = client.get(PREFIX + "/devices?confirmation=confirmed", headers=headers).json()["devices"]
+    assert [item["id"] for item in confirmed] == [device["id"]]
+
+    collection.update_one({"_id": target}, {"$set": {"failure": "N/A"}})
+    service.refresh_mongo_reports(database)
+    assert client.get(PREFIX + "/devices?confirmation=confirmed", headers=headers).json()["devices"] == []
+    with pytest.raises(ConflictError):
+        writeback.write_confirmation(service, report["id"], report["revision"], report["evidence_version"], database=database)
+
+
+def test_scheduler_syncs_matched_confirmation_after_scan_without_a_request(evidence, monkeypatch):
+    root, _, service = evidence
+    write_bundle(root)
+    service.scan()
+    device = only_device(service)
+    service.confirm_device(device["id"], "Repair complete", device["version"], "operator", "Operator")
+    database = mongomock.MongoClient().test_data
+    collection = database.pipette_8ch_assembly_qc
+    collection.insert_one({"sn": SERIAL, "assembly_qc_run_id": REPORT_RUN_ID, "total_result": "FAIL"})
+    collection.insert_one({"sn": SERIAL, "assembly_qc_run_id": "another-run", "total_result": "FAIL"})
+    finished = Event()
+    run_writeback = scheduler.write_pending_confirmations
+
+    def process_batch(*args, **kwargs):
+        run_writeback(*args, **kwargs)
+        finished.set()
+
+    monkeypatch.setattr(scheduler, "get_service", lambda: service)
+    monkeypatch.setattr(scheduler, "is_simulating", lambda: False)
+    monkeypatch.setattr(scheduler, "write_pending_confirmations", process_batch)
+    monkeypatch.setattr(writeback, "get_data_database", lambda: database)
+
+    scheduler.start_test_failure_scheduler()
+    try:
+        assert finished.wait(5)
+    finally:
+        scheduler.stop_test_failure_scheduler()
+
+    stored = collection.find_one({"assembly_qc_run_id": REPORT_RUN_ID})
+    assert stored["repair_confirmation"] == "Repair complete"
+    assert stored["repair_confirmed_by"] == "Operator"
+    assert "failure" not in stored
+    assert "repair_confirmation" not in collection.find_one({"assembly_qc_run_id": "another-run"})
+    assert not service.repository.pending_writebacks(scheduler.config.DATA_DB_NAME, time.time(), 12)
+
+
+def test_automatic_writeback_retries_after_upload_and_reprocesses_changed_evidence(evidence, monkeypatch):
+    root, index, service = evidence
+    write_bundle(root)
+    service.scan()
+    device = only_device(service)
+    service.confirm_device(device["id"], "Repair complete", device["version"], "operator", "Operator")
+    database = mongomock.MongoClient().get_database("test_data")
+    collection = database.pipette_8ch_assembly_qc
+    clock = SimpleNamespace(value=time.time())
+    monkeypatch.setattr(writeback, "time", SimpleNamespace(time=lambda: clock.value))
+    monkeypatch.setattr(writeback, "get_data_database", lambda: database)
+
+    def process(instance):
+        writeback.write_pending_confirmations(instance, database.name, 5, stopped=lambda: False)
+
+    process(service)
+    assert not service.repository.pending_writebacks(database.name, clock.value, 12)
+    collection.insert_one({"sn": SERIAL, "assembly_qc_run_id": REPORT_RUN_ID, "total_result": "FAIL"})
+
+    restarted = FailureService(root, index, stable_seconds=0)
+    process(restarted)
+    assert "repair_confirmation" not in collection.find_one()
+    clock.value += 31
+    process(restarted)
+    assert collection.find_one()["repair_confirmation"] == "Repair complete"
+
+    write_bundle(root, bundle(report_rows=[row("leak-check")]))
+    restarted.scan()
+    process(restarted)
+    assert collection.find_one()["repair_confirmation"] is None
+    assert "failure" not in collection.find_one()
+
+
+def test_latest_repair_confirmation_is_written_to_the_matching_mongo_record(api, evidence, monkeypatch):
+    client, auth, service = api
+    database = mongomock.MongoClient().test_data
+    monkeypatch.setattr(writeback, "get_data_database", lambda: database)
+    collection = database.pipette_8ch_assembly_qc
+    target = collection.insert_one({"sn": SERIAL, "assembly_qc_run_id": REPORT_RUN_ID, "total_result": "FAIL"}).inserted_id
+    other = collection.insert_one({"sn": SERIAL, "assembly_qc_run_id": "other-run", "total_result": "FAIL"}).inserted_id
+    _, alice = session_for(auth)
+    bob_user, bob = session_for(auth, "bob")
+
+    def save_confirmation(text, session, **fields):
+        device = only_device(service)
+        response = client.post(
+            PREFIX + f"/devices/{device['id']}/confirmations",
+            json={"text": text, "version": device["version"], **fields}, headers=bearer(session),
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["confirmation"]
+
+    def run_writeback():
+        writeback.write_pending_confirmations(service, database.name, 5, stopped=lambda: False)
+        return collection.find_one({"_id": target})
+
+    save_confirmation("Replaced seal", alice)
+    # Reprocess a report whose previous writeback completed before these fields existed.
+    with service.repository.connection() as connection:
+        connection.execute("""
+            INSERT INTO failure_writebacks
+            SELECT root_key, ?, id, updated_at, 1, NULL FROM failure_reports
+        """, (database.name,))
+    first = run_writeback()
+    assert first["repair_confirmation"] == "Replaced seal"
+    assert first["repair_confirmed_by"] == "Alice"
+
+    service.writeback_ready.clear()
+    device = only_device(service)
+    listed = client.get(PREFIX + "/devices", headers=bearer(bob))
+    assert listed.json()["options"]["repair_confirmers"] == ["王伟业_Zane", "李杰_Jerome", "胡金涌_Andy", "柯伟强_Ken"]
+    invalid = client.post(
+        PREFIX + f"/devices/{device['id']}/confirmations",
+        json={"text": "Unknown confirmer", "version": device["version"], "confirmed_by_name": "Unknown"},
+        headers=bearer(bob),
+    )
+    assert invalid.status_code == 422
+    saved = save_confirmation("Verified after retest", bob, confirmed_by_name="李杰_Jerome")
+    assert saved["confirmed_by_name"] == "李杰_Jerome"
+    assert saved["created_by"] == bob_user.id
+    assert saved["created_by_name"] == "Bob"
+    assert service.list_confirmations(device["id"])["items"][0]["confirmed_by_name"] == "李杰_Jerome"
+    assert service.writeback_ready.is_set()
+    latest = run_writeback()
+    assert latest["repair_confirmation"] == "Verified after retest"
+    assert latest["repair_confirmed_by"] == "李杰_Jerome"
+    assert latest["sync_updated_at"] >= first["sync_updated_at"]
+    assert latest["repair_confirmation_updated_at"] >= first["repair_confirmation_updated_at"]
+    assert "failure" not in latest
+    assert "repair_confirmation" not in collection.find_one({"_id": other})
+    assert run_writeback() == latest
+
+    write_bundle(evidence[0], bundle(report_rows=[row("new-failure")]))
+    service.scan()
+    updated = run_writeback()
+    assert updated["repair_confirmation"] is None
+    assert updated["repair_confirmed_by"] is None
+    assert updated["sync_updated_at"] >= latest["sync_updated_at"]
+    assert updated["repair_confirmation_updated_at"] >= latest["repair_confirmation_updated_at"]
+    assert len(service.list_confirmations(only_device(service)["id"])["items"]) == 2
+
+
+def test_combined_tests_sync_the_current_confirmation_pair(api, evidence, monkeypatch):
+    client, auth, service = api
+    database = mongomock.MongoClient().test_data
+    monkeypatch.setattr(writeback, "get_data_database", lambda: database)
+    monkeypatch.setattr(collection_data, "get_data_database", lambda: database)
+    monkeypatch.setattr("modules.test_failures.service.get_service", lambda: service)
+    collection = database.pipette_8ch_assembly_qc
+    current_speed_run = "run-26-10-29-04-00-00"
+    collection.insert_one({
+        "sn": SERIAL, "assembly_qc_run_id": REPORT_RUN_ID, "current_speed_run_id": current_speed_run,
+        "total_result": "FAIL", "failures": "Original worksheet result", "update_time": datetime(2026, 10, 29),
+    })
+    root = evidence[0]
+    write_bundle(root / "other-archive", bundle(
+        mode="current_speed", report_run_id=current_speed_run, report_rows=[row("speed-check")],
+    ), name="current-speed")
+    service.scan()
+    _, editor = session_for(auth)
+    devices = service.list_devices()["devices"]
+    assembly = next(device for device in devices if device["reports"][0]["mode"] == "assembly_qc")
+    current_speed = next(device for device in devices if device["reports"][0]["mode"] == "current_speed")
+    service.confirm_device(assembly["id"], "Assembly repaired", assembly["version"], "op-a", "Operator A")
+    service.confirm_device(current_speed["id"], "Current/Speed repaired", current_speed["version"], "op-b", "Operator B")
+    reports = [report for device in devices for report in device["reports"]]
+    assert {report["mode"] for report in reports} == {"assembly_qc", "current_speed"}
+    for summary in reports:
+        report = service.get_report(summary["id"])
+        response = client.post(
+            PREFIX + f"/reports/{report['id']}/confirmation-writeback",
+            json={"report_revision": report["revision"], "evidence_version": report["evidence_version"]},
+            headers=bearer(editor),
+        )
+        assert response.status_code == 200, response.text
+    item = collection_data.get_collection_data_cursor(collection.name)["data"][0]
+    stored = collection.find_one({"sn": SERIAL})
+    assert "failure" not in stored
+    assert item["failure"] == "Original worksheet result"
+    assert stored["repair_confirmation"] == "Current/Speed repaired"
+    assert stored["repair_confirmed_by"] == "Operator B"
+
+    UploadData._update_combined_record(collection, {"sn": SERIAL}, stored, {
+        "upload_config_key": "8ch_update_current_speed", "current_speed_run_id": "new-run",
+        "total_result": "FAIL", "failures": "Updated worksheet result", "update_time": datetime(2026, 11, 24),
+    })
+    updated = collection.find_one({"sn": SERIAL})
+    assert "failure" not in updated
+    assert updated["failures"] == "Updated worksheet result"
+    assert updated["repair_confirmation"] == "Assembly repaired"
+    assert updated["repair_confirmed_by"] == "Operator A"
+
+
+@pytest.mark.parametrize("second_run, outcome", [("other-run", 200), (REPORT_RUN_ID, 409)])
+def test_writeback_checks_historical_worksheet_identity_before_updating(api, monkeypatch, second_run, outcome):
+    client, auth, service = api
+    database = mongomock.MongoClient().test_data
+    monkeypatch.setattr(writeback, "get_data_database", lambda: database)
+    collection = database.pipette_8ch_assembly_qc
+    links = {"first-link": REPORT_RUN_ID, "second-link": second_run}
+    for link in links:
+        collection.insert_one({"sn": SERIAL, "total_qc_result": "FAIL", "csv_link": link})
+
+    class Source:
+        def read_identity(self, link, *, worksheet):
+            assert worksheet == "Assembly QC"
+            return {"sn": SERIAL, "report_run_id": links[link]}
+
+    monkeypatch.setattr(writeback, "GoogleReportLinkSource", Source)
+    _, editor = session_for(auth)
+    report = service.get_report(only_report(service)["id"])
+    device = only_device(service)
+    service.confirm_device(device["id"], "Repair complete", device["version"], "operator", "Operator")
+    response = client.post(
+        PREFIX + f"/reports/{report['id']}/failure-writeback",
+        json={"report_revision": report["revision"], "evidence_version": report["evidence_version"]},
+        headers=bearer(editor),
+    )
+    assert response.status_code == outcome, response.text
+    first = collection.find_one({"csv_link": "first-link"})
+    assert first.get("repair_confirmation") == ("Repair complete" if outcome == 200 else None)
+    assert "assembly_qc_run_id" not in first
+    assert "repair_confirmation" not in collection.find_one({"csv_link": "second-link"})
 
 
 def test_report_links_use_server_identity_and_preserve_report_confirmation(api):
