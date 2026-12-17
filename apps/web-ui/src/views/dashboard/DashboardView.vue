@@ -622,6 +622,7 @@ import {
   Save,
   Settings,
   Trash2,
+  Timer,
   Upload,
   UploadCloud,
   Wrench,
@@ -1113,6 +1114,14 @@ const modules = computed<DashboardModule[]>(() => [
     href: '/production/defect-search',
     openInNewTab: false,
     icon: Search,
+  },
+  {
+    ...copy.value.dashboard.modules.agingValidation,
+    status: copy.value.status.active,
+    statusClass: 'status-active',
+    href: '/production/aging-validation/dashboard',
+    openInNewTab: false,
+    icon: Timer,
   },
 ])
 

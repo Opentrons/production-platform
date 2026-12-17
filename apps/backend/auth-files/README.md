@@ -1,4 +1,26 @@
-# Google credentials
+# Backend credentials
+
+## Robot SSH key
+
+The original manual-upload and robot-file APIs retain their existing
+`ROBOT_KEY_PATH` configuration. Local default: `auth-files/robot_key`; Linux
+server default: `~/robot_key` for the backend process account. The existing
+`PRODUCTION_PLATFORM_ROBOT_KEY_PATH` override is unchanged.
+
+Only **Aging Validation downloads and live monitoring** use these additional settings:
+
+- Local debugging: `PRODUCTION_PLATFORM_AGING_LOCAL_ROBOT_KEY_PATH`; otherwise
+  try `~/.ssh/robot_key`, `~/robot_key`, then `auth-files/robot_key`.
+- Server: `PRODUCTION_PLATFORM_AGING_SERVER_ROBOT_KEY_PATH`; otherwise reuse
+  the server's existing `ROBOT_KEY_PATH` without local-development fallbacks.
+
+Put the local aging setting in `apps/backend/.env`, and server settings in
+`/etc/production-platform.env`. Restart the backend after changes. These aging
+settings do not change manual upload, robot browsing, or other SSH features.
+Keep private keys at mode `600` and authorized on the target OT3; never commit
+their contents. Deployment excludes local `.env` files and `auth-files`.
+
+## Google credentials setup
 
 Put `credentials.json` and `token.json` in this directory for user OAuth, or put
 `service-account.json` here for unattended server-side Google API access. These

@@ -11,7 +11,7 @@ function loadScript(file, exposed) {
   const script = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   return new Function('dependencies', `
     const { computed, ref, watch, onMounted, onBeforeUnmount, defineProps, defineEmits,
-      useAppLocale, testFailuresApi, defaultFailureReportId, failureKnowledgeQueries,
+      useAppLocale, useAuthStore, testFailuresApi, defaultFailureReportId, failureKnowledgeQueries,
       failureKnowledgeProduct, testFailuresEn, IntersectionObserver } = dependencies;
     ${script}
     return { ${exposed} };
@@ -33,6 +33,7 @@ function harness(t, initial = device(), reportId = '') {
   const detail = scope.run(() => instantiateDetail({
     computed, ref, watch, defineProps: () => props, defineEmits: () => () => {},
     onBeforeUnmount: callback => dispose.push(callback), useAppLocale: () => ({ t: key => key, locale: ref('en-US') }),
+    useAuthStore: () => ({ user: { role: 'operator' } }),
     defaultFailureReportId, failureKnowledgeQueries: () => [], failureKnowledgeProduct: () => null, testFailuresEn: {},
     testFailuresApi: {
       report: async (id, signal) => {

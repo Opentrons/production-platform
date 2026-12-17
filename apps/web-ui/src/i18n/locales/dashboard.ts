@@ -64,6 +64,7 @@ interface DashboardMessages {
       agent: ModuleCopy
       testVersions: ModuleCopy
       defectSearch: ModuleCopy
+      agingValidation: ModuleCopy
     }
     routes: {
       devices: string
@@ -214,6 +215,10 @@ export const dashboardMessages: Record<DashboardLocale, DashboardMessages> = {
           name: '缺陷分析助手',
           summary: '输入缺陷现象，分析历史案例、处置措施和来源依据。',
         },
+        agingValidation: {
+          name: '老化验证相关',
+          summary: '下载 OT3 测试数据到服务器，批量上传寿命数据，查看全部设备与单设备测试看板。',
+        },
       },
       routes: {
         devices: '设备管理',
@@ -361,6 +366,10 @@ export const dashboardMessages: Record<DashboardLocale, DashboardMessages> = {
         defectSearch: {
           name: 'Defect Analysis Assistant',
           summary: 'Analyze historical defect cases, recorded actions, and source evidence by symptom.',
+        },
+        agingValidation: {
+          name: 'Aging Validation',
+          summary: 'Download OT3 test data to the server, upload lifetime data, and view fleet and device dashboards.',
         },
       },
       routes: {
