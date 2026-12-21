@@ -1462,9 +1462,8 @@ function firmwareSummary(test: RobotVersionTestEntry, productType: RobotVersionP
   const robot = test.robot || {}
   const fwVersion = robot.fw_version
   if (typeof fwVersion === 'string' && fwVersion.trim()) return displayVersion(fwVersion)
-  const subsystemVersion = test.subsystems?.find(item =>
-    item.firmware_version && item.firmware_version !== 'N/A')?.firmware_version
-  return displayVersion(subsystemVersion)
+  const versions = test.subsystems?.map(item => item.firmware_version?.trim() || '').filter(Boolean) ?? []
+  return displayVersion(versions.find(version => normalizeComparable(version) !== 'n/a') ?? versions[0])
 }
 
 function rulesForProduct(productType: string): ComparisonRule[] {
@@ -1526,12 +1525,14 @@ function comparisonRowsForRule(record: RobotVersionHistoryRecord, rule: Comparis
     let status: CompareStatus = 'TODO'
     if (child?.comparison_enabled === false) {
       status = 'N/A'
-    } else if (entry) {
-      const compared = rule.fields.map((field) => ({
-        field,
-        current: normalizeComparableForField(current[field], field),
-        target: normalizeComparableForField(target[field], field),
-      }))
+    } else if (entry && child) {
+      const compared = rule.fields
+        .filter(field => normalizeComparable(current[field]) !== 'n/a' && !['-', '—'].includes(target[field]))
+        .map(field => ({
+          field,
+          current: normalizeComparableForField(current[field], field),
+          target: normalizeComparableForField(target[field], field),
+        }))
       const hasMissing = compared.some((item) => !item.current || !item.target)
       const hasMismatch = compared.some(({ current, target }) => current && target && current !== target)
       const hasMissingTestHash = compared.some((item) => item.field === 'test_version' && item.target && !item.current)
