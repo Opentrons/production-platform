@@ -22,6 +22,11 @@ ECN_PRODUCT_MODEL_LABELS: Final = (
 )
 
 
+def ecn_comparison_key(ecn_number: str, form_number: str) -> tuple[int, ...]:
+    number = ecn_number or normalize_ecn_number(form_number)
+    return tuple(map(int, re.findall(r"\d+", number)))
+
+
 def normalize_ecn_number(raw_value: str, *, allow_bare: bool = False) -> str:
     """Normalize an ECN identifier read from a filename or sheet cell."""
 

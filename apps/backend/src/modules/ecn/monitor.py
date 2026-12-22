@@ -8,8 +8,9 @@ from uuid import uuid4
 
 from core.logging import get_logger
 from core.persistence import get_message_database
-from modules.ecn.definition import normalize_ecn_number
+from modules.ecn.definition import ecn_comparison_key, normalize_ecn_number
 from modules.ecn.models import EcnRecord
+from modules.ecn.report import report_snapshot, update_alert_counts
 from modules.ecn.service import EcnService
 
 
@@ -76,8 +77,7 @@ class EcnMonitorService:
 
     @staticmethod
     def _ecn_key(record: EcnRecord) -> tuple[int, ...]:
-        number = record.ecn_number or normalize_ecn_number(record.form_number)
-        return tuple(map(int, _NUMBER_RE.findall(number)))
+        return ecn_comparison_key(record.ecn_number, record.form_number)
 
     @classmethod
     def _index_numbers(cls, records: list[EcnRecord]) -> dict[tuple[int, ...], str]:
@@ -223,7 +223,8 @@ class EcnMonitorService:
                         issue = self._detail("single_choice", f"{label}不是单选：{value}", record, field=key, value=value)
                         details.append(issue); single_choice_issues.append(issue)
             self._log(process_logs, "single_choice", "核对单选字段", "warning" if single_choice_issues else "success", f"发现 {len(single_choice_issues)} 个字段不是单选" if single_choice_issues else f"已核对 {len(eng)} 条记录的单选字段，全部正常", checked_count=len(eng) * len(fields), issues=single_choice_issues)
-        grouped = [{"category": category, "count": sum(1 for d in details if d["category"] == category), "details": [d for d in details if d["category"] == category]} for category in sorted({d["category"] for d in details})]
+        grouped = [{"category": category, "details": [issue for issue in details if issue["category"] == category]}
+                   for category in sorted({issue["category"] for issue in details})]
         finished = datetime.now(timezone.utc)
         final_status = "warning" if details else "success"
         # The start event is a completed audit step by the time a result is
@@ -231,16 +232,39 @@ class EcnMonitorService:
         if process_logs:
             process_logs[0]["status"] = "success"
             process_logs[0]["message"] = f"扫描已启动，随后完成 {len(selected)} 个扫描项目"
-        self._log(process_logs, "complete", "扫描完成", final_status, f"共完成 {len(selected)} 个扫描项目，发现 {len(details)} 项告警", alert_count=len(details))
-        result = {"_id": uuid4().hex, "scan_date": finished.date().isoformat(), "scanned_at": finished, "started_at": started, "finished_at": finished, "trigger": trigger, "selected_items": selected, "sync_records": sync_records, "process": process + [f"扫描完成，发现 {len(details)} 项告警"], "process_logs": process_logs, "total_alerts": len(details), "categories": grouped}
-        result["scan_limit"] = scan_limit
-        self.results.insert_one(result)
+        self._log(process_logs, "complete", "扫描完成", final_status, "扫描完成")
+        result = {
+            "_id": uuid4().hex, "scan_date": finished.date().isoformat(), "scanned_at": finished,
+            "started_at": started, "finished_at": finished, "trigger": trigger, "scan_limit": scan_limit,
+            "selected_items": selected, "sync_records": sync_records, "process": process + ["扫描完成"],
+            "process_logs": process_logs, "categories": grouped,
+        }
+        update_alert_counts(result)
+        self.results.insert_one({**result, "report": report_snapshot(result, eng, ipqc)})
         self.settings.update_one({"_id": "default"}, {"$set": {"last_run_at": finished}}, upsert=True)
         result["id"] = str(result.pop("_id", ""))
         return result
 
     def list_results(self, limit: int = 30) -> list[dict[str, Any]]:
-        return [{**item, "id": str(item.pop("_id", ""))} for item in self.results.find({}).sort("scanned_at", -1).limit(max(1, min(limit, 100)))]
+        records = self.results.find({}, {"report": 0}).sort("scanned_at", -1).limit(max(1, min(limit, 100)))
+        results = []
+        for item in records:
+            update_alert_counts(item)
+            item["id"] = str(item.pop("_id", ""))
+            results.append(item)
+        return results
+
+    def get_report(self, scan_id: str) -> dict[str, Any] | None:
+        result = self.results.find_one({"_id": scan_id})
+        if result is None:
+            return None
+        update_alert_counts(result)
+        if "report" not in result:
+            repository = self.ecn_service.repository
+            result["report"] = report_snapshot(
+                result, repository.master_records("eng"), repository.master_records("ipqc"), historical=True,
+            )
+        return result
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive(): return

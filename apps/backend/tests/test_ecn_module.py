@@ -1,16 +1,24 @@
 from __future__ import annotations
 
 import re
+from io import BytesIO
 from datetime import date, datetime, timezone
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
+from fastapi.testclient import TestClient
+from fastapi import FastAPI
+from pypdf import PdfReader
 
 from core.google import GoogleDriveFile, GoogleDriverError, GoogleSheetCell, GoogleSheetData
-from modules.ecn.definition import ECN_FOLDER_ID
+from modules.ecn.approval import populate_approvals, refresh_approvals
+from modules.ecn.definition import ECN_FOLDER_ID, ecn_comparison_key
 from modules.ecn.models import EcnCreateRequest, EcnMonitorSettings, EcnRecord, EcnRiskScanResult, EcnUpdateRequest
 from modules.ecn.monitor import EcnMonitorService
+from modules.ecn.report import render_report, report_snapshot, submitter_counts, update_alert_counts
+from modules.ecn.routes import ecn_monitor_service, router
 from modules.ecn.service import (
     ECN_CREATED_DATE_RANGE,
     ECN_CHANGE_CATEGORY_CELLS,
@@ -77,6 +85,8 @@ def test_scan_uses_saved_range_for_both_tables(monkeypatch, limit, trigger):
     assert result.trigger == trigger
     categories = {item["category"]: item["details"] for item in result.categories}
     size = limit or len(eng)
+    assert result.total_alerts == size
+    assert result.process_logs[-1].alert_count == size
     assert categories["count"][0]["count_eng"] == size
     assert categories["count"][0]["count_ipqc"] == (limit - 1 if limit else len(eng) - 2)
     assert categories["count"][0]["missing_ipqc"] == (["ECN-1001"] if limit else ["ECN-1001", "ECN-800"])
@@ -109,11 +119,131 @@ def test_count_reports_both_directions_without_delay_check(monkeypatch, eng, ipq
     ]
     service.check_sync.return_value = Mock(in_sync=True, google_total=0)
     result = EcnRiskScanResult.model_validate(EcnMonitorService(service).scan(["count"]))
-    assert result.total_alerts == 1
+    assert result.total_alerts == result.categories[0]["count"] == len(missing_ipqc) + len(missing_eng)
     issue = result.categories[0]["details"][0]
     assert issue["missing_ipqc"] == missing_ipqc
     assert issue["missing_eng"] == missing_eng
     assert issue["unmatched_rows_eng"] == extra_eng
+
+
+def test_historical_counts_only_include_identifiable_distinct_ecns():
+    result = {
+        "categories": [
+            {"category": "count", "count": 1, "details": [{"message": "ENG 5, IPQC 3"}]},
+            {"category": "missing_ipqc", "count": 2, "details": [
+                {"ecn_number": number, "message": "missing"} for number in ["ECN-0001", "ECN-0002"]
+            ]},
+            {"category": "single_choice", "count": 3, "details": [
+                {"ecn_number": number, "message": "multiple"} for number in ["ECN-1", "ECN-0001", ""]
+            ]},
+        ],
+        "process_logs": [{"step": "complete", "alert_count": 6}],
+        "process": ["扫描完成，发现 6 项告警"],
+    }
+    update_alert_counts(result)
+    assert [group["count"] for group in result["categories"]] == [2, 2, 1]
+    assert result["total_alerts"] == result["process_logs"][-1]["alert_count"] == 2
+    assert result["process"][-1] == result["process_logs"][-1]["message"] == "扫描完成，发现 2 个异常 ECN"
+    assert "missing_eng" not in result["categories"][0]["details"][0]
+
+
+def test_report_snapshot_groups_both_tables_and_deduplicates_delays():
+    eng = [EcnRecord(id="1", ecn_number="ECN-0001", changed_by="Alice")]
+    ipqc = [EcnRecord(id="2", ecn_number="ECN-0002", extra_fields={"issuer": "Bob"})]
+    result = {"categories": [
+        {"category": "count", "details": [{"message": "different", "missing_ipqc": ["ECN-0001"], "missing_eng": ["ECN-0002"]}]},
+        {"category": "missing_ipqc", "details": [{"ecn_number": "ECN-0001", "message": "late"}]},
+        {"category": "master_links", "details": [{"ecn_number": "ECN-0001", "message": "no link"}]},
+        {"category": "sequence", "details": [{"table": "eng", "missing_numbers": [2, 3]}]},
+    ]}
+    report = report_snapshot(result, eng, ipqc)
+    eng[0].changed_by = "Changed"
+    assert submitter_counts(report) == {"Alice": 1, "Bob": 1, "未登记": 1}
+    assert report["items"][-1]["issues"] == ["late", "no link"]
+    assert report["items"][1]["submitter"] == "Bob"
+    assert len(report["items"][1]["issues"]) == 2
+
+
+def test_pdf_preserves_scan_summary_and_filters_only_detail_pages(monkeypatch):
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    report = {
+        "_id": "scan1", "scanned_at": datetime(2026, 12, 21, 2, 30), "trigger": "scheduled",
+        "total_alerts": 2, "selected_items": ["master_links"],
+        "categories": [{"category": "master_links", "count": 2, "details": [
+            {"ecn_number": "ECN-0601", "message": "missing <link> & details"},
+            {"ecn_number": "ECN-0602", "message": "missing link"},
+        ]}],
+    }
+    report["report"] = report_snapshot(report, [
+        EcnRecord(id="1", ecn_number="ECN-0601", changed_by="Alice"),
+        EcnRecord(id="2", ecn_number="ECN-0602", changed_by="Bob"),
+    ], [])
+    monkeypatch.setattr(ecn_monitor_service, "get_report", lambda scan_id: report if scan_id == "scan1" else None)
+    base = "/information/ecn/monitor/results/scan1"
+    assert client.get(base + "/submitters").json() == {"Alice": 1, "Bob": 1}
+    response = client.get(base + "/report.pdf", params={"submitter": "Alice"})
+    assert response.headers["content-type"] == "application/pdf"
+    pages = PdfReader(BytesIO(response.content)).pages
+    assert "Bob" in pages[0].extract_text()
+    assert "ECN-0601" in pages[1].extract_text()
+    assert "ECN-0602" not in pages[1].extract_text()
+    assert client.get(base + "/report.pdf?submitter=unknown").status_code == 404
+    assert client.get(base.replace("scan1", "missing") + "/report.pdf").status_code == 404
+
+
+def test_pdf_details_match_sequence_gaps_to_each_table_and_submitter():
+    result = {
+        "_id": "gaps", "scanned_at": datetime(2026, 12, 21), "trigger": "manual",
+        "total_alerts": 3, "selected_items": ["count", "sequence"],
+        "categories": [
+            {"category": "count", "count": 1, "details": [
+                {"message": "Different IDs", "missing_ipqc": ["ECN-0601"], "missing_eng": ["ECN-0602"]},
+            ]},
+            {"category": "sequence", "count": 2, "details": [
+                {"table": "eng", "missing_numbers": [602, 603]},
+                {"table": "ipqc", "missing_numbers": [601, 603]},
+            ]},
+        ],
+    }
+    update_alert_counts(result)
+    assert [group["count"] for group in result["categories"]] == [2, 3]
+    assert result["total_alerts"] == 3
+    result["report"] = report_snapshot(result, [EcnRecord(id="1", form_number="ECN-0601", changed_by="Alice")],
+                                       [EcnRecord(id="2", ecn_number="ECN-0602", extra_fields={"issuer": "Bob"})])
+    pages = PdfReader(BytesIO(render_report(result))).pages
+    details = pages[1].extract_text()
+    overview = pages[0].extract_text()
+    assert "1. ENG / IPQC 数量与编号" in overview and "2. ECN 编号连续性" in overview
+    assert "提交人汇总" in overview and "未登记提交人的 ECN" not in overview
+    assert re.search(r"ENG 跳号\s+Bob\s+ECN-0602", details)
+    assert re.search(r"IPQC 跳号\s+Alice\s+ECN-0601", details)
+    assert details.count("ECN-0603") == 2
+    assert "3 个异常 ECN" in details
+    filtered = PdfReader(BytesIO(render_report(result, "Alice"))).pages
+    filtered_text = "".join(page.extract_text() for page in filtered[1:])
+    assert filtered_text.count("ECN-0601") == 3
+    assert all(value not in filtered_text for value in ("Bob", "ECN-0602", "ECN-0603"))
+
+
+def test_pdf_explains_sync_changes_and_skipped_checks_without_alerts():
+    result = {
+        "_id": "sync", "scanned_at": datetime(2026, 12, 21), "trigger": "manual",
+        "total_alerts": 0, "selected_items": ["sync", "sequence"], "categories": [],
+        "sync_records": [{"table": "eng", "changed_records": [{"source_row": 5, "ecn_number": "ECN-0123"}]}],
+        "process_logs": [
+            {"step": "sync", "status": "warning", "title": "ENG", "message": "已同步"},
+            {"step": "sequence", "status": "info", "title": "IPQC", "message": "没有可用编号"},
+        ],
+    }
+    result["report"] = report_snapshot(result, [EcnRecord(id="1", ecn_number="ECN-0123", changed_by="Alice")], [])
+    pages = PdfReader(BytesIO(render_report(result))).pages
+    assert len(pages) == 2
+    assert "部分跳过" in pages[0].extract_text()
+    details = pages[1].extract_text()
+    assert "没有可用编号" in details
+    assert re.search(r"ENG 内容变更（第 5 行）\s+Alice\s+ECN-0123", details)
 
 
 def test_scan_limit_rejects_unsupported_values():
@@ -143,8 +273,16 @@ class MemoryEcnRepository:
         }
         self.records.update({record.id: record for record in records})
 
-    def list(self, *, search: str, page: int, page_size: int, sort_order: str):
+    def approval_index(self, table: str):
+        return {row.id: row.model_copy() for row in self.records.values() if row.table == table}
+
+    def ipqc_keys(self):
+        return {ecn_comparison_key(row.ecn_number, row.form_number) for row in self.records.values() if row.table == "ipqc"}
+
+    def list(self, *, search: str, page: int, page_size: int, sort_order: str, record_ids=None):
         records = list(self.records.values())
+        if record_ids is not None:
+            records = [row for row in records if row.id in record_ids]
         if search:
             query = search.casefold()
             records = [
@@ -672,6 +810,7 @@ def test_delete_latest_ignores_master_rows_without_an_ecn_number() -> None:
 def test_cached_list_never_reads_google_even_when_empty(table: str) -> None:
     repository = Mock()
     repository.list.return_value = ([], 0)
+    repository.approval_index.return_value = {}
     repository.max_sequence_number.return_value = None
     repository.changed_by_options.return_value = []
     repository.status_options.return_value = []
@@ -684,6 +823,113 @@ def test_cached_list_never_reads_google_even_when_empty(table: str) -> None:
     assert not result.records
     repository.google_count.assert_not_called()
     driver.read_sheet_by_gid.assert_not_called()
+
+
+def test_uncreated_approval_keys_use_ipqc_and_share_one_filter():
+    repository = MemoryEcnRepository([
+        EcnRecord(id="eng-1", ecn_number="ECN-0599"),
+        EcnRecord(id="eng-2", ecn_number="ECN-0599-1"),
+        EcnRecord(id="ipqc-1", table="ipqc", form_number="QR-ENG-599"),
+    ])
+    service = EcnService(repository, Mock())
+    result = service.list_records(approval_status=["未创建"], bootstrap=False, refresh_issued_dates=False)
+    assert result.approval_status_options == ["未创建"]
+    assert {row.id: row.ipqc_registered for row in result.records} == {"eng-1": True, "eng-2": False}
+    assert all(row.approval_status_key == "NOT_CREATED" for row in result.records)
+    assert all(row.approval_status == "未创建" for row in result.records)
+    repository.records["ipqc-2"] = EcnRecord(id="ipqc-2", table="ipqc", ecn_number="ECN-0599-1")
+    service.assign_statuses(list(repository.records.values()))
+    assert all(row.ipqc_registered for row in repository.records.values())
+
+
+def test_registration_is_independent_of_approval():
+    repository = Mock()
+    repository.ipqc_keys.return_value = {(1,), (4,)}
+    records = [EcnRecord(id=status, ecn_number=f"ECN-{index:04d}", approval_status=status)
+               for index, status in enumerate(("已完成", "审批中", "已退回修改", "Error"), 1)]
+    records.append(EcnRecord(id="ipqc", table="ipqc", ecn_number="ECN-0600"))
+    EcnService(repository, Mock()).assign_statuses(records)
+    assert [row.approval_status_key for row in records] == ["APPROVED", "OTHER", "OTHER", "ERROR", "NOT_CREATED"]
+    assert [row.ipqc_registered for row in records] == [True, False, False, True, True]
+    repository.ipqc_keys.assert_called_once()
+
+
+def test_multiple_approvals_and_registration_filter_compose():
+    repository = MemoryEcnRepository([
+        EcnRecord(id="1", ecn_number="ECN-0001", approval_status="已完成"),
+        EcnRecord(id="2", ecn_number="ECN-0002", approval_status="审批中"),
+        EcnRecord(id="3", ecn_number="ECN-0003", approval_status="已完成"),
+        EcnRecord(id="4", ecn_number="ECN-0004", approval_status="未创建"),
+        EcnRecord(id="ipqc", table="ipqc", ecn_number="ECN-0001"),
+    ])
+    service = EcnService(repository, Mock())
+    filters = dict(approval_status=["已完成", "审批中"], bootstrap=False, refresh_issued_dates=False)
+    assert service.list_records(**filters).total == 3
+    assert [row.id for row in service.list_records(ipqc_registered=False, **filters).records] == ["3", "2"]
+    assert [row.id for row in service.list_records(ipqc_registered=True, **filters).records] == ["1"]
+
+
+def test_approval_filter_applies_before_pagination_and_keeps_all_options():
+    repository = MemoryEcnRepository([
+        EcnRecord(id=str(index), ecn_number=f"ECN-{index:04d}", approval_status="审批中" if index % 2 else "未创建")
+        for index in range(1, 26)
+    ])
+    service = EcnService(repository, Mock())
+    result = service.list_records(approval_status=["审批中"], page=2, page_size=10,
+                                  bootstrap=False, refresh_issued_dates=False)
+    assert result.total == 13
+    assert [record.id for record in result.records] == ["5", "3", "1"]
+    assert set(result.approval_status_options) == {"审批中", "未创建"}
+    assert service.list_records(approval_status=["Error"], bootstrap=False, refresh_issued_dates=False).total == 0
+
+
+def test_approval_refresh_scopes_and_preserves_success_after_failure(monkeypatch):
+    snapshot = {}
+    collection = Mock()
+    collection.find_one.return_value = snapshot
+
+    def update(selector, changes, upsert):
+        for path, value in changes["$set"].items():
+            field, _, key = path.partition(".")
+            if key:
+                snapshot.setdefault(field, {})[key] = value
+            else:
+                snapshot[field] = value
+
+    collection.update_one.side_effect = update
+    monkeypatch.setattr("modules.ecn.approval.get_message_database", lambda: {"ecn_approvals": collection})
+    monkeypatch.setenv("ECN_STATUS_API_KEY", "test-only")
+    item = {"ecnNumber": "ecn-0580", "status": "PENDING", "statusName": "审批中"}
+    request = Mock(side_effect=[
+        httpx.Response(200, json={"total": 1, "items": [item]}),
+        httpx.ReadTimeout("timeout"),
+        httpx.Response(200, json={"total": 1, "items": []}),
+        httpx.Response(200, json={"total": 0, "items": []}),
+        httpx.Response(401),
+        httpx.Response(200, json={"total": 1, "items": [item]}),
+    ])
+    monkeypatch.setattr("modules.ecn.approval.httpx.get", request)
+    records = [EcnRecord(id="1", ecn_number="ECN-0580"),
+               EcnRecord(id="2", table="ipqc", ecn_number="ECN-580")]
+    assert refresh_approvals() == {"failed": False}
+    assert request.call_args.kwargs["params"] is None
+    assert request.call_args.kwargs["headers"] == {"X-ECN-API-Key": "test-only"}
+    populate_approvals(records)
+    assert [row.approval_status for row in records] == ["审批中", "未创建"]
+    snapshot["statuses"]["ECN-580"] = "Undefined"
+    assert refresh_approvals(records[0]) == {"approval_status": "Error"}
+    assert request.call_args.kwargs["params"] == {"ecnNumber": "ECN-0580"}
+    populate_approvals(records)
+    assert [row.approval_status for row in records] == ["Error", "未创建"]
+    assert refresh_approvals() == {"failed": True}
+    assert snapshot["statuses"]["ECN-0580"] == "审批中"
+    assert refresh_approvals(records[0]) == {"approval_status": "未创建"}
+    populate_approvals(records)
+    assert [row.approval_status for row in records] == ["未创建", "Error"]
+    assert refresh_approvals() == {"failed": True}
+    assert refresh_approvals() == {"failed": False}
+    populate_approvals(records)
+    assert [row.approval_status for row in records] == ["审批中", "未创建"]
 
 
 def test_ipqc_refresh_requires_product_or_issuer_and_defaults_blank_status() -> None:

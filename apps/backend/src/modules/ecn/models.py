@@ -6,8 +6,14 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+NOT_CREATED = "未创建"
+
+
 class EcnRecord(BaseModel):
     id: str
+    approval_status: str = NOT_CREATED
+    approval_status_key: str = ""
+    ipqc_registered: bool = False
     table: Literal["eng", "ipqc"] = "eng"
     source_row: int = 0
     ecn_number: str = ""
@@ -43,6 +49,7 @@ class EcnRecordsResponse(BaseModel):
     next_ecn_number: str
     changed_by_options: list[str] = Field(default_factory=list)
     status_options: list[str] = Field(default_factory=list)
+    approval_status_options: list[str] = Field(default_factory=list)
     table: Literal["eng", "ipqc"] = "eng"
 
 

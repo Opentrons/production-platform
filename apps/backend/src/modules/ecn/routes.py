@@ -5,6 +5,7 @@ from fastapi.concurrency import run_in_threadpool
 from pymongo.errors import DuplicateKeyError
 
 from core.google import GoogleDriverError
+from modules.ecn.approval import refresh_approvals
 from modules.ecn.models import (
     EcnCreateRequest,
     EcnCreateResponse,
@@ -17,6 +18,7 @@ from modules.ecn.models import (
     EcnRiskScanResult,
 )
 from modules.ecn.runtime import ecn_monitor_service, ecn_service
+from modules.ecn.report import render_report, submitter_counts
 from modules.ecn.service import EcnConflictError, EcnValidationError
 
 
@@ -38,10 +40,50 @@ async def list_monitor_results(limit: int = Query(default=30, ge=1, le=100)) -> 
     return [EcnRiskScanResult.model_validate(item) for item in ecn_monitor_service.list_results(limit)]
 
 
+def _report_result(scan_id: str) -> dict:
+    result = ecn_monitor_service.get_report(scan_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="扫描记录不存在")
+    return result
+
+
+@router.get("/monitor/results/{scan_id}/submitters")
+def report_submitters(scan_id: str) -> dict[str, int]:
+    return submitter_counts(_report_result(scan_id)["report"])
+
+
+@router.get("/monitor/results/{scan_id}/report.pdf", response_class=Response)
+def scan_report(scan_id: str, submitter: str | None = None) -> Response:
+    result = _report_result(scan_id)
+    if submitter is not None and submitter not in submitter_counts(result["report"]):
+        raise HTTPException(status_code=404, detail="扫描中没有该提交人的问题记录")
+    return Response(
+        content=render_report(result, submitter),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="ECN-{scan_id}.pdf"', "Cache-Control": "private, no-store"},
+    )
+
+
 @router.post("/monitor/scan", response_model=EcnRiskScanResult)
 async def run_monitor_scan(payload: EcnRiskScanRequest | None = None) -> EcnRiskScanResult:
     result = await run_in_threadpool(ecn_monitor_service.scan, payload.scan_items if payload else None, "manual")
     return EcnRiskScanResult.model_validate(result)
+
+
+@router.post("/approvals/refresh")
+def refresh_ecn_approvals() -> dict:
+    return refresh_approvals()
+
+
+@router.post("/{record_id}/approval/refresh")
+def refresh_ecn_approval(record_id: str) -> dict:
+    record = ecn_service.repository.find_by_id(record_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="ECN 记录不存在")
+    result = refresh_approvals(record)
+    record.approval_status = result["approval_status"]
+    ecn_service.assign_statuses([record])
+    return {**result, "approval_status_key": record.approval_status_key, "ipqc_registered": record.ipqc_registered}
 
 
 @router.get("", response_model=EcnRecordsResponse)
@@ -49,6 +91,8 @@ async def list_ecn_records(
     table: Literal["eng", "ipqc"] = Query(default="eng"),
     search: str = Query(default="", max_length=100),
     status: str = Query(default="", max_length=100),
+    approval_status: list[str] | None = Query(default=None),
+    ipqc_registered: bool | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=10, le=100),
     sort_order: Literal["asc", "desc"] = Query(default="desc"),
@@ -58,6 +102,8 @@ async def list_ecn_records(
             ecn_service.list_records,
             search=search,
             status=status,
+            approval_status=approval_status,
+            ipqc_registered=ipqc_registered,
             page=page,
             page_size=page_size,
             sort_order=sort_order,

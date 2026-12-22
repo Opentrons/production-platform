@@ -107,6 +107,9 @@ export interface InformationFilesResponse {
 
 export interface EcnRecord {
   id: string
+  approval_status: string
+  approval_status_key: string
+  ipqc_registered: boolean
   table: 'eng' | 'ipqc'
   source_row: number
   ecn_number: string
@@ -142,6 +145,7 @@ export interface EcnRecordsResponse {
   next_ecn_number: string
   changed_by_options: string[]
   status_options: string[]
+  approval_status_options: string[]
   table: 'eng' | 'ipqc'
 }
 

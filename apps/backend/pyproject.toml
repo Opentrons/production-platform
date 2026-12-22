@@ -25,6 +25,7 @@ dependencies = [
     "pysocks>=1.7.1",
     "python-multipart",
     "pyyaml>=6.0.0",
+    "reportlab>=4.4,<5",
     "requests>=2.32.0",
     "slack-sdk",
     "uvicorn>=0.30.0",
