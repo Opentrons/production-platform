@@ -21,7 +21,7 @@ const instantiate = new Function('dependencies', `
   ${script}
   return { addForm, addDialogVisible, addDialogError, canCaptureVersion, captureAddVersion,
     openAddVersionDialog, onAddProductChange, onAddParentChange, captureTestOptions, inferProductType, barcodeRows, duroCatalog,
-    comparisonRules, testRecords, comparisonRowsForRule, referenceChildren, copyComparisonRule,
+    comparisonRules, testRecords, comparisonRowsForRule, referenceChildren, copyComparisonRule, dashboard, testSearch,
     openComparisonDialog, comparisonDialogGroups, selectedTestKeyByRecord,
     openRuleDialog, ruleForm, ruleTestOptions, saveComparisonRule, onRuleDuroProductChange, canSaveRule,
     addManualTest, numberedTest, canAddManualTest,
@@ -68,6 +68,53 @@ async function form(captureVersion, prompt, completeVersionBarcode, overrides = 
   page.onAddProductChange()
   return page
 }
+
+test('dashboard follows filtered barcodes, excludes incomplete results and counts each failed test once', async () => {
+  const page = await form()
+  assert.equal(page.dashboard.value.rate, '—')
+  const makeRecord = (barcode, firmware) => ({
+    _id: barcode, barcode, product_type: product.key, tests: { test1: {
+      test_name: testName, duro_product_id: 'single', duro_parent_id: 'parent',
+      instrument: { firmware_version: firmware },
+    } },
+  })
+  const failed = makeRecord('SAMPLE-A', '77')
+  const passed = makeRecord('SAMPLE-B', '72')
+  passed.alert_count = 2
+  page.testRecords.value = [failed, passed, makeRecord('SAMPLE-C', ''), { ...makeRecord('SAMPLE-D', '79'), product_type: 'robot' }]
+  assert.deepEqual(page.dashboard.value, {
+    total: 4, types: 2, pass: 1, fail: 1, todo: 1, excluded: 1, rate: '50.0%', alerts: 3, affected: 2,
+  })
+  page.comparisonRules.value.push({ ...page.comparisonRules.value[0], id: 'duplicate' })
+  assert.equal(page.dashboard.value.alerts, 3)
+  page.testSearch.value = 'sample-a'
+  assert.equal(page.dashboard.value.total, 1)
+  assert.equal(page.dashboard.value.rate, '0.0%')
+  page.testRecords.value[0].alert_count = 1
+  page.testRecords.value[0].tests.test1.comparison_status = 'FAIL'
+  assert.equal(page.dashboard.value.alerts, 1)
+  page.testSearch.value = 'no match'
+  assert.equal(page.dashboard.value.total, 0)
+  assert.equal(page.dashboard.value.rate, '—')
+})
+
+test('a passing retest carries over an older failed result', async () => {
+  const page = await form(async payload => {
+    const entry = { ...payload, queried_at: 'now', instrument: { firmware_version: '72' } }
+    const record = { _id: 'row', barcode: 'P50S123', product_type: product.key, tests: { test1: entry } }
+    return { data: { test_key: 'test1', record, previous_test: { ...entry, instrument: { firmware_version: '73' } } } }
+  }, undefined, undefined, { robotApi: {
+    recordVersionComparison: async (id, payload) => {
+      assert.equal(id, 'row')
+      assert.deepEqual(payload, { test_key: 'test1', queried_at: 'now', status: 'PASS', previous_failed: true })
+      return { data: { alert_count: 1 } }
+    },
+  } })
+  page.addForm.deviceIp = '192.168.6.1'
+  await page.captureAddVersion()
+  assert.equal(page.dashboard.value.alerts, 1)
+  assert.equal(page.dashboard.value.rate, '100.0%')
+})
 
 test('product detection ignores digits in part numbers and recognizes Flex variants', async () => {
   assert.ok(!component.includes('v-model="addForm.productType"'))

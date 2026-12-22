@@ -117,6 +117,7 @@ export interface RobotInstrumentVersion {
 }
 
 export interface RobotVersionTestEntry {
+  comparison_status?: 'PASS' | 'FAIL' | 'TODO' | 'N/A'
   duro_component_id?: string
   duro_product_id?: string
   duro_parent_id?: string
@@ -134,6 +135,7 @@ export interface RobotVersionTestEntry {
 }
 
 export interface RobotVersionHistoryRecord {
+  alert_count?: number
   _id: string
   barcode: string
   sn: string
@@ -157,6 +159,7 @@ export interface RobotCurrentVersionsResponse {
 }
 
 export interface RobotVersionCaptureResponse {
+  previous_test?: RobotVersionTestEntry | null
   success: boolean
   created: boolean
   storage: 'mongodb' | 'sqlite'
@@ -671,6 +674,9 @@ export const robotApi = {
     api.post<RobotVersionCaptureResponse>('/robots/version-records/barcode', { capture_id, barcode }),
   getVersionHistory: (params?: { page?: number; page_size?: number }) =>
     api.get<RobotVersionHistoryResponse>('/robots/version-history', { params }),
+  recordVersionComparison: (recordId: string, result: {
+    test_key: string; queried_at: string; status: NonNullable<RobotVersionTestEntry['comparison_status']>; previous_failed: boolean
+  }) => api.post<{ alert_count: number }>(`/robots/version-history/${encodeURIComponent(recordId)}/comparison`, result),
   deleteVersionHistoryRecord: (recordId: string) =>
     api.delete<{ success: boolean; id: string }>(`/robots/version-history/${encodeURIComponent(recordId)}`),
   getVersionComparisonRules: () =>

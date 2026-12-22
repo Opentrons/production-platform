@@ -1755,6 +1755,13 @@ export default {
       tabNavigation: '测试版本导航', duroSource: 'Duro API', testSource: '测试记录',
       productsScanned: '扫描产品', matchedProducts: '含版本菜单产品', parentMenus: '版本父菜单', childComponents: '子组件',
       duroTitle: 'Duro Version', testTitle: 'Test Version', searchPlaceholder: '搜索产品、料号、版本或 Commit Hash', testSearchPlaceholder: '搜索产品、测试或版本',
+      dashboard: {
+        title: '版本对比概览', products: '对比产品数', types: '覆盖 {count} 种产品',
+        rate: '对比成功率', results: '通过 {pass} · 失败 {fail}', pending: '待完成', excluded: '未参与对比 {count}',
+        alerts: '历史告警次数', affected: '涉及 {count} 个产品',
+        alertHint: '每次查询结果为 FAIL 计一次。旧数据按当前规则核对仍保留的测试项，不含已覆盖或删除的记录。',
+        saveFailed: '版本已保存，告警统计未能写入，请检查网络。',
+      },
       loadingDuro: '正在读取 Duro 版本详情...', loadingTest: '正在读取测试版本记录...', loadFailed: '版本数据读取失败',
       noDuroData: '没有找到 Duro 版本菜单', noMatches: '没有匹配的版本详情', noMatchesHint: '请更换产品、料号或版本关键字。',
       versionParent: '版本父菜单', childCount: '{count} 个子组件', treeComponent: '组件', treeKind: '类型', component: '组件', kind: '类型', appVersion: 'App 版本', firmwareVersion: '固件版本', commitHash: '测试 Commit Hash', commitHashId: 'CommitHash ID', revision: 'Revision', description: '详情', unnamedComponent: '未命名组件',

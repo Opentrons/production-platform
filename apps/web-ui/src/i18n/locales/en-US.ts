@@ -1755,6 +1755,13 @@ export default {
       tabNavigation: 'Test version navigation', duroSource: 'Duro API', testSource: 'Test records',
       productsScanned: 'Products scanned', matchedProducts: 'Products with version menus', parentMenus: 'Version parent menus', childComponents: 'Child components',
       duroTitle: 'Duro Version', testTitle: 'Test Version', searchPlaceholder: 'Search product, part, version, or commit hash', testSearchPlaceholder: 'Search product, test, or version',
+      dashboard: {
+        title: 'Version comparison overview', products: 'Products compared', types: 'Product types: {count}',
+        rate: 'Pass rate', results: 'Passed: {pass} · Failed: {fail}', pending: 'Pending', excluded: 'Not applicable: {count}',
+        alerts: 'Historical alerts', affected: 'Products affected: {count}',
+        alertHint: 'One alert per failed capture. Older results use current rules for retained tests. Overwritten legacy tests and deleted records are unavailable.',
+        saveFailed: 'Version saved, but alert statistics could not be saved. Check your connection.',
+      },
       loadingDuro: 'Loading Duro version details...', loadingTest: 'Loading captured test versions...', loadFailed: 'Unable to load version data',
       noDuroData: 'No Duro version menus found', noMatches: 'No matching version details', noMatchesHint: 'Try a different product, part number, or version keyword.',
       versionParent: 'Version parent', childCount: '{count} child components', treeComponent: 'Component', treeKind: 'Kind', component: 'Component', kind: 'Kind', appVersion: 'App Version', firmwareVersion: 'Firmware', commitHash: 'Test Commit Hash', commitHashId: 'CommitHash ID', revision: 'Revision', description: 'Details', unnamedComponent: 'Unnamed component',
