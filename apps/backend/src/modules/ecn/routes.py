@@ -5,6 +5,7 @@ from fastapi.concurrency import run_in_threadpool
 from pymongo.errors import DuplicateKeyError
 
 from core.google import GoogleDriverError
+from modules.ecn.mail import MailRequest, draft_for, send_record
 from modules.ecn.approval import refresh_approvals
 from modules.ecn.models import (
     EcnCreateRequest,
@@ -33,6 +34,33 @@ async def get_monitor_settings() -> EcnMonitorSettings:
 @router.put("/monitor/settings", response_model=EcnMonitorSettings)
 async def update_monitor_settings(payload: EcnMonitorSettings) -> EcnMonitorSettings:
     return EcnMonitorSettings.model_validate(ecn_monitor_service.save_settings(payload.model_dump()))
+
+
+@router.get("/monitor/summary")
+def monitor_summary() -> dict:
+    return ecn_monitor_service.summary()
+
+
+@router.get("/{record_id}/mail/draft")
+def mail_draft(record_id: str, link: str = Query(default="", max_length=1000)) -> dict:
+    record = ecn_service.repository.find_by_id(record_id)
+    if record is None:
+        raise HTTPException(404, "ECN 记录不存在")
+    try:
+        return draft_for(ecn_service, record, link)
+    except GoogleDriverError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.post("/{record_id}/mail/send")
+def mail_send(record_id: str, payload: MailRequest) -> dict:
+    record = ecn_service.repository.find_by_id(record_id)
+    if record is None:
+        raise HTTPException(404, "ECN 记录不存在")
+    try:
+        return send_record(ecn_service, record, payload, getattr(ecn_monitor_service, "send_mail", None))
+    except GoogleDriverError as exc:
+        raise HTTPException(502, str(exc)) from exc
 
 
 @router.get("/monitor/results", response_model=list[EcnRiskScanResult])

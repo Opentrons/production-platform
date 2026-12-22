@@ -19,7 +19,7 @@ const setup = new Function('dependencies', `
   return { switchTable, applySearch, applyStatusFilter, statusFilter, page, refreshRecords, records, syncing, syncStatus, notice,
     optionalIpqcKeys, selectedIpqcColumns, visibleIpqcColumns, ipqcTableWidth,
     scanLimits, monitorSettings, monitorDraft, openMonitorSettings, saveMonitorSettings, monitorSettingsOpen, comparisonSides, monitorAlertGroups,
-    openReport, loadReport, clearReport, reportSubmitter, reportUrl, reportFilename, refreshApproval, recordFilters, approvalOptions, approvalLabel }
+    openReport, loadReport, clearReport, reportSubmitter, reportUrl, reportFilename, refreshApproval, recordFilters, approvalOptions, approvalLabel, loadMonitor, monitorSummary, monitorResults, runMonitorScan }
 `)
 
 const mailComponent = fs.readFileSync(new URL('../src/views/modules/ecn/EcnMailDialog.vue', import.meta.url), 'utf8')
@@ -27,58 +27,61 @@ const mailSource = mailComponent.split('<script setup lang="ts">')[1].split('</s
 const mailScript = ts.transpileModule(mailSource.replace(/^import .*$/gm, ''), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText
-const mailSetup = new Function('recordData', 'computed', 'reactive', 'ref', `
+const mailSetup = new Function('recordData', 'computed', 'reactive', 'ref', 'ecnApi', 'watch', `
   const defineProps = () => ({ record: recordData })
   const defineEmits = () => () => {}
+  const onMounted = () => {}
+  const onBeforeUnmount = () => {}
   const useI18n = () => ({ t: (key, args) => args ? args.label + ' ' + args.value : key })
   ${mailScript}
-  return { draft, composeUrl, validationError, preview }
+  return { draft, validationError, preview, loadDraft, send, image, loading, sending, sent, sendError, recipients, copies }
 `)
 
-test('ECN compose uses the current sheet, edited text and recipients without sending', () => {
-  const link = 'https://docs.google.com/spreadsheets/d/example/edit?foo=1&bar=2#gid=34'
-  const mail = mailSetup({
-    ecn_number: 'ECN-0599', ecn_title: '材料 & 版本', change_item: '尺寸 + 颜色', record_url: link,
-    before_change: 'A', after_change: 'B', changed_by: 'Test',
-  }, computed, reactive, ref)
-  const original = new URL(mail.composeUrl.value)
-  assert.equal(original.origin, 'https://mail.google.com')
-  assert.equal(original.searchParams.get('view'), 'cm')
-  assert.equal(original.searchParams.get('to'), 'andy.hu@opentrons.com')
-  assert.equal(original.searchParams.get('su'), '[ECN-0599] 材料 & 版本')
-  assert.ok(original.searchParams.get('body').includes('尺寸 + 颜色'))
-  assert.ok(original.searchParams.get('body').endsWith(link))
-  mail.preview.value = true
-  mail.preview.value = false
-  mail.draft.to = 'andy.hu@opentrons.com;second@example.com'
-  mail.draft.cc = 'second@example.com，copy@example.com'
-  mail.draft.subject = 'ECN #42'
-  mail.draft.body = 'A & B\nC + D'
+function createMail(api = {}) {
+  return mailSetup({ id: 'record-1', ecn_number: 'ECN-0570', ecn_title: '1CH 8CH Pipette Software Touchpoints Update', record_url: 'https://docs.google.com/spreadsheets/d/example/edit', before_change: 'old', after_change: 'new', extra_fields: {} }, computed, reactive, ref, api, watch)
+}
+
+test('ECN mail uses the number and title, editable named recipients, inline screenshot and direct send', async () => {
+  const calls = []
+  const api = {
+    getMailDraft: async () => ({data: {to: ['Frank Zhang <frank@opentrons.com>', 'Andy Hu <andy.hu@opentrons.com>'], cc: [], subject: 'ECN-0570 1CH 8CH Pipette Software Touchpoints Update', image: 'data:image/png;base64,fixture'}}),
+    sendMail: async (id, payload) => { calls.push({id, payload}) },
+  }
+  const mail = createMail(api)
+  await mail.loadDraft()
+  assert.equal(mail.draft.subject, 'ECN-0570 1CH 8CH Pipette Software Touchpoints Update')
   assert.equal(mail.validationError.value, '')
-  const edited = new URL(mail.composeUrl.value).searchParams
-  assert.equal(edited.get('to'), 'andy.hu@opentrons.com,second@example.com')
-  assert.equal(edited.get('cc'), 'copy@example.com')
-  assert.equal(edited.get('su'), 'ECN #42')
-  assert.ok(edited.get('body').startsWith(mail.draft.body))
+  mail.draft.to = 'Frank Zhang <frank@opentrons.com>;Custom <custom@example.com>'
+  mail.draft.cc = 'copy@example.com'
+  mail.draft.body = 'Edited text'
+  await mail.send()
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].payload.to, ['Frank Zhang <frank@opentrons.com>', 'Custom <custom@example.com>'])
+  assert.equal(calls[0].payload.body, 'Edited text')
+  assert.deepEqual(calls[0].payload.cc, ['copy@example.com'])
+  assert.equal(mail.sent.value, true)
+  await mail.send()
+  assert.equal(calls.length, 1)
+  assert.ok(!mailComponent.includes('mail.google.com'))
 })
 
-test('IPQC drafts use issuer and purpose and allow manually supplying a missing sheet link', () => {
-  const mail = mailSetup({
-    ecn_number: 'ECN-0600', ecn_title: 'ECN-0600', product_name: 'Product',
-    extra_fields: { issuer: 'Someone', purpose: 'Example purpose' },
-  }, computed, reactive, ref)
-  assert.equal(mail.draft.subject, '[ECN-0600] Product')
-  assert.ok(mail.draft.body.includes('Someone'))
-  assert.ok(mail.draft.body.includes('Example purpose'))
-  assert.equal(mail.draft.link, '')
-  mail.draft.link = 'javascript:alert(1)'
-  assert.equal(mail.validationError.value, 'ecn.mail.invalidLink')
-  mail.draft.link = 'https://docs.google.com/spreadsheets/d/example'
-  assert.ok(new URL(mail.composeUrl.value).searchParams.get('body').endsWith(mail.draft.link))
-  mail.draft.cc = 'bad address'
+test('missing screenshot or invalid addresses block sending, and errors retain the draft', async () => {
+  let calls = 0
+  const mail = createMail({getMailDraft: async () => {throw Error('capture failed')}, sendMail: async () => {calls++; throw Error('failed')} })
+  await mail.loadDraft()
+  assert.equal(mail.image.value, '')
+  assert.equal(mail.sendError.value, 'ecn.mail.screenshotFailed')
+  await mail.send()
+  assert.equal(calls, 0)
+  mail.draft.to = 'bad address'
   assert.equal(mail.validationError.value, 'ecn.mail.invalidAddress')
-  mail.draft.to = ''
-  assert.equal(mail.validationError.value, 'ecn.mail.required')
+  mail.draft.to = 'custom@example.com'
+  mail.image.value = 'data:image/png;base64,fixture'
+  await mail.send()
+  assert.equal(calls, 1)
+  assert.equal(mail.sent.value, false)
+  assert.equal(mail.sending.value, false)
+  assert.equal(mail.draft.to, 'custom@example.com')
 })
 
 function createPage(sync = async () => ({ data: { in_sync: true } }), storage = new Map()) {
@@ -343,4 +346,22 @@ test('a late ENG sync cannot replace IPQC records or status', async () => {
   assert.deepEqual(page.calls, ['list eng', 'sync eng', 'approvals', 'list ipqc'])
   assert.equal(page.syncStatus.value, null)
   assert.equal(page.records.value[0].table, 'ipqc')
+})
+
+
+test('dashboard uses all-history summary and refreshes after a new scan', async () => {
+  const page = createPage()
+  page.ecnApi.getMonitorSummary = async () => ({data: {scan_count: 51, total_alerts: 183, pending_alerts: 2, last_scanned_at: '2026-12-22T00:00:00Z'}})
+  page.ecnApi.getMonitorResults = async () => ({data: [{id: 'latest', total_alerts: 2}]})
+  page.ecnApi.getMonitorSettings = async () => ({data: {scan_items: []}})
+  await page.loadMonitor()
+  assert.equal(page.monitorResults.value.length, 1)
+  assert.equal(page.monitorSummary.value.scan_count, 51)
+  assert.equal(page.monitorSummary.value.total_alerts, 183)
+  assert.equal(page.monitorSummary.value.pending_alerts, 2)
+  page.ecnApi.runMonitorScan = async () => ({data: {id: 'new', total_alerts: 0}})
+  page.ecnApi.getMonitorSummary = async () => ({data: {scan_count: 52, total_alerts: 183, pending_alerts: 0, last_scanned_at: '2026-12-22T01:00:00Z'}})
+  await page.runMonitorScan()
+  assert.equal(page.monitorSummary.value.pending_alerts, 0)
+  assert.equal(page.monitorSummary.value.scan_count, 52)
 })

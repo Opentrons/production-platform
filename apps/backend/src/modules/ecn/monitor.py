@@ -245,6 +245,20 @@ class EcnMonitorService:
         result["id"] = str(result.pop("_id", ""))
         return result
 
+    def summary(self) -> dict[str, Any]:
+        scans = 0
+        alerts = 0
+        pending = 0
+        latest_at = None
+        for result in self.results.find({}, {"categories": 1, "scanned_at": 1}).sort("scanned_at", -1):
+            update_alert_counts(result)
+            scans += 1
+            alerts += result["total_alerts"]
+            if scans == 1:
+                pending = result["total_alerts"]
+                latest_at = result["scanned_at"]
+        return {"scan_count": scans, "total_alerts": alerts, "pending_alerts": pending, "last_scanned_at": latest_at}
+
     def list_results(self, limit: int = 30) -> list[dict[str, Any]]:
         records = self.results.find({}, {"report": 0}).sort("scanned_at", -1).limit(max(1, min(limit, 100)))
         results = []

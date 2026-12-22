@@ -257,16 +257,18 @@ export default {
     registrationStatus: 'IPQC 登记',
     registered: '已登记',
     unregistered: '未登记',
-    refreshApproval: '刷新审批状态',
+    refreshApproval: '刷新状态',
     mail: {
+      send: '发送邮件', sending: '发送中…', sent: '邮件已发送', loading: '正在读取截图和默认收件人…', imageTitle: '变更前／变更后', screenshotFailed: '截图加载失败，请重试；未发送邮件。', retry: '重新读取截图', sender: '发件人',
       action: '发邮件', draft: '邮件草稿', preview: '预览邮件', edit: '继续编辑', open: '打开 Gmail 写信',
       to: '收件人', cc: '抄送', subject: '主题', link: 'ECN 单表链接', body: '正文',
       addresses: '多个邮箱用逗号或分号分隔', missingLink: '此记录没有单表链接，可手动补填',
       invalidLink: '请填写有效的 HTTP 或 HTTPS 链接', invalidAddress: '请检查收件人和抄送邮箱格式',
-      required: '请填写收件人、主题和正文', confirm: '请在 Gmail 中确认发件账号和收件人后发送。',
+      required: '请填写收件人、主题和正文', confirm: '确认后由 software.sz 直接发送，截图作为正文图片及附件。',
       intro: '大家好，\n\n请查阅以下工程变更信息。', field: '{label}：{value}',
     },
     monitor: {
+      dashboard: { scans: '扫描次数', alerts: '累计发现异常', pending: '当前待处理异常', cumulativeHint: '全部扫描发现的异常 ECN 次数，重复出现计入累计', latestHint: '根据最后一次扫描结果' },
       affectedEcns: '个异常 ECN', pendingCheck: '待核对',
       report: { preview: '预览 PDF', title: 'ECN 风险扫描报告', download: '下载 PDF', filter: '明细提交人', all: '全部提交人', loading: '正在生成报告…', failed: '报告加载失败，请重试。' },
       comparison: {

@@ -257,16 +257,18 @@ export default {
     registrationStatus: 'IPQC registration',
     registered: 'Registered',
     unregistered: 'Not registered',
-    refreshApproval: 'Refresh approval',
+    refreshApproval: 'Refresh status',
     mail: {
+      send: 'Send email', sending: 'Sending…', sent: 'Email sent', loading: 'Loading screenshot and recipients…', imageTitle: 'Before / after change', screenshotFailed: 'Screenshot unavailable. Retry before sending.', retry: 'Reload screenshot', sender: 'From',
       action: 'Send email', draft: 'Email draft', preview: 'Preview email', edit: 'Continue editing', open: 'Compose in Gmail',
       to: 'To', cc: 'Cc', subject: 'Subject', link: 'ECN sheet link', body: 'Message',
       addresses: 'Separate addresses with commas or semicolons', missingLink: 'No link on this record. Add one here if available.',
       invalidLink: 'Enter a valid HTTP or HTTPS link', invalidAddress: 'Check the To and Cc addresses',
-      required: 'Enter a recipient, subject and message', confirm: 'Check the sending account and recipients in Gmail before sending.',
+      required: 'Enter a recipient, subject and message', confirm: 'Send directly from software.sz with an inline screenshot and attachment.',
       intro: 'Hello,\n\nPlease review the following engineering change.', field: '{label}: {value}',
     },
     monitor: {
+      dashboard: { scans: 'Total scans', alerts: 'Cumulative alerts', pending: 'Pending alerts', cumulativeHint: 'Sum of affected ECNs across all scans, including repeats', latestHint: 'Based on the latest scan' },
       affectedEcns: 'affected ECNs', pendingCheck: 'Needs review',
       report: { preview: 'Preview PDF', title: 'ECN risk scan report', download: 'Download PDF', filter: 'Details by submitter', all: 'All submitters', loading: 'Generating report…', failed: 'Unable to load the report. Please retry.' },
       comparison: {

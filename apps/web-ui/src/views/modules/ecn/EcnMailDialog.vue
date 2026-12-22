@@ -1,7 +1,11 @@
 <template>
-  <el-dialog v-model="visible" append-to-body :close-on-click-modal="false" width="min(720px, 94vw)"
+  <el-dialog v-model="visible" append-to-body :close-on-click-modal="false" :close-on-press-escape="!sending" :show-close="!sending" width="min(720px, 94vw)"
     top="5vh" :title="t(preview ? 'ecn.mail.preview' : 'ecn.mail.draft')" @closed="emit('close')">
     <div class="mail-content">
+      <p>{{ t('ecn.mail.sender') }}: software.sz@opentrons.com</p>
+      <p v-if="loading">{{ t('ecn.mail.loading') }}</p>
+      <p v-if="sendError" class="mail-error" role="alert">{{ sendError }}</p>
+      <p v-if="sent" role="status">{{ t('ecn.mail.sent') }}</p>
       <article v-if="preview" class="mail-preview">
         <h3>{{ draft.subject }}</h3>
         <p>{{ t('ecn.mail.to') }}　{{ recipients.join(', ') }}</p>
@@ -11,12 +15,12 @@
           {{ t('ecn.mail.link') }}　<a :href="draft.link" target="_blank" rel="noopener noreferrer">{{ draft.link }}</a>
         </p>
       </article>
-      <el-form v-else label-position="top" @submit.prevent>
+      <el-form v-else :disabled="loading || sending || sent" label-position="top" @submit.prevent>
         <el-form-item :label="t('ecn.mail.to')">
-          <el-input v-model="draft.to" :placeholder="t('ecn.mail.addresses')" />
+          <el-input v-model="draft.to" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" :placeholder="t('ecn.mail.addresses')" />
         </el-form-item>
         <el-form-item :label="t('ecn.mail.cc')">
-          <el-input v-model="draft.cc" :placeholder="t('ecn.mail.addresses')" />
+          <el-input v-model="draft.cc" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('ecn.mail.addresses')" />
         </el-form-item>
         <el-form-item :label="t('ecn.mail.subject')">
           <el-input v-model="draft.subject" />
@@ -29,25 +33,32 @@
         </el-form-item>
         <div v-if="validationError" role="alert" class="mail-error">{{ validationError }}</div>
       </el-form>
+      <section v-if="image" class="change-capture">
+        <h3>{{ t('ecn.mail.imageTitle') }}</h3>
+        <img :src="image" :alt="t('ecn.mail.imageTitle')" />
+        <small>A26:CL49</small>
+      </section>
+      <el-button v-if="!sending && !sent" :loading="loading" @click="loadDraft(false)">{{ t('ecn.mail.retry') }}</el-button>
     </div>
     <template #footer>
       <div class="mail-footer">
         <span>{{ t('ecn.mail.confirm') }}</span>
-        <el-button v-if="!preview" @click="visible = false">{{ t('common.actions.cancel') }}</el-button>
-        <el-button v-if="!preview" type="primary" :disabled="!!validationError" @click="preview = true">
+        <el-button v-if="!preview" :disabled="sending" @click="visible = false">{{ t('common.actions.cancel') }}</el-button>
+        <el-button v-if="!preview" type="primary" :disabled="!!validationError || loading || !image || sent" @click="preview = true">
           {{ t('ecn.mail.preview') }}
         </el-button>
-        <el-button v-if="preview" @click="preview = false">{{ t('ecn.mail.edit') }}</el-button>
-        <a v-if="preview" class="gmail-compose" :href="composeUrl" target="_blank" rel="noopener noreferrer">
-          {{ t('ecn.mail.open') }}
-        </a>
+        <el-button v-if="preview" :disabled="sending || sent" @click="preview = false">{{ t('ecn.mail.edit') }}</el-button>
+        <el-button v-if="preview" type="primary" :loading="sending" :disabled="sending || loading || !image || !!validationError || sent" @click="send">
+          {{ t(sending ? 'ecn.mail.sending' : 'ecn.mail.send') }}
+        </el-button>
       </div>
     </template>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ecnApi } from '@/scripts/api'
 import { useI18n } from 'vue-i18n'
 import type { EcnRecord } from '@/scripts/types'
 
@@ -83,33 +94,66 @@ function validLink(link: string): boolean {
 }
 
 const draft = reactive({
-  to: 'andy.hu@opentrons.com',
+  to: '',
   cc: '',
-  subject: ('[' + number + '] ' + (title || '')).replace(/[\r\n]+/g, ' ').trim(),
+  subject: (number + ' ' + (title || '')).replace(/[\r\n]+/g, ' ').trim(),
   link: validLink(record.record_url) ? record.record_url : '',
   body: [t('ecn.mail.intro'), '', ...fields.filter(([, value]) => value?.trim()).map(([label, value]) => field(label, value))].join('\n'),
 })
 
 function addresses(text: string): string[] {
-  return [...new Set(text.split(/[,;，；]/).map(address => address.trim()).filter(Boolean))]
+  return [...new Set(text.split(/[,;，；\n]/).map(address => address.trim()).filter(Boolean))]
 }
 
 const recipients = computed(() => addresses(draft.to))
 const copies = computed(() => addresses(draft.cc).filter(address => !recipients.value.includes(address)))
 const validationError = computed(() => {
   if (!recipients.value.length || !draft.subject.trim() || !draft.body.trim()) return t('ecn.mail.required')
-  if ([...recipients.value, ...copies.value].some(address => !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(address))) {
+  if ([...recipients.value, ...copies.value].some(address => !/^(?:[^<>]+<)?[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>?$/.test(address))) {
     return t('ecn.mail.invalidAddress')
   }
   if (draft.link && !validLink(draft.link)) return t('ecn.mail.invalidLink')
   return ''
 })
-const composeUrl = computed(() => {
-  const body = draft.link ? [draft.body, field('ecn.mail.link', draft.link)].join('\n\n') : draft.body
-  const params = new URLSearchParams({ view: 'cm', fs: '1', to: recipients.value.join(','), su: draft.subject, body })
-  if (copies.value.length) params.set('cc', copies.value.join(','))
-  return 'https://mail.google.com/mail/?' + params.toString()
+const image = ref('')
+const loading = ref(false)
+const sending = ref(false)
+const sent = ref(false)
+const sendError = ref('')
+const requestId = globalThis.crypto?.randomUUID?.() || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, char => {
+  const value = Math.floor(Math.random() * 16)
+  return (char === 'x' ? value : (value & 3) | 8).toString(16)
 })
+let disposed = false
+let defaultsLoaded = false
+watch(() => draft.link, () => { image.value = ''; preview.value = false })
+async function loadDraft(defaults = true): Promise<void> {
+  if (loading.value || sending.value) return
+  loading.value = true
+  sendError.value = ''
+  image.value = ''
+  try {
+    const link = draft.link
+    const { data } = await ecnApi.getMailDraft(record.id, link)
+    if (disposed || draft.link !== link) return
+    image.value = data.image
+    if (defaults || !defaultsLoaded) { draft.to = data.to.join(', '); draft.cc = data.cc.join(', '); draft.subject = data.subject; defaultsLoaded = true }
+  } catch { if (!disposed) sendError.value = t('ecn.mail.screenshotFailed') }
+  finally { if (!disposed) loading.value = false }
+}
+async function send(): Promise<void> {
+  if (sending.value || sent.value || validationError.value || !image.value) return
+  sending.value = true
+  sendError.value = ''
+  try {
+    await ecnApi.sendMail(record.id, { to: recipients.value, cc: copies.value, subject: draft.subject, body: draft.body, link: draft.link, request_id: requestId })
+    sent.value = true
+  } catch (error) {
+    sendError.value = (error as {response?: {data?: {detail?: string}}})?.response?.data?.detail || (error instanceof Error ? error.message : t('ecn.mail.screenshotFailed'))
+  } finally { sending.value = false }
+}
+onMounted(() => { void loadDraft() })
+onBeforeUnmount(() => { disposed = true })
 </script>
 
 <style scoped>
@@ -125,6 +169,8 @@ const composeUrl = computed(() => {
 .mail-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
 .mail-footer span { margin-right: auto; color: #526477; font-size: 13px; text-align: left; }
 .mail-footer .el-button { margin: 0; }
-.gmail-compose { padding: 8px 16px; color: white; background: #087866; border-radius: 5px; text-decoration: none; }
-.gmail-compose:hover { background: #056152; }
+
+.change-capture { margin-top: 18px; }
+.change-capture img { display: block; width: 100%; height: auto; border: 1px solid #dce5eb; }
+.change-capture small { color: #687887; }
 </style>

@@ -1318,6 +1318,9 @@ export const informationApi = {
 }
 
 export const ecnApi = {
+  getMonitorSummary: () => api.get<{scan_count: number; total_alerts: number; pending_alerts: number; last_scanned_at: string | null}>('/information/ecn/monitor/summary'),
+  getMailDraft: (id: string, link?: string) => api.get<{sender: string; to: string[]; cc: string[]; subject: string; image: string; range: string}>(`/information/ecn/${encodeURIComponent(id)}/mail/draft`, {params: {link}, timeout: 90000}),
+  sendMail: (id: string, payload: {to: string[]; cc: string[]; subject: string; body: string; link: string; request_id: string}) => api.post(`/information/ecn/${encodeURIComponent(id)}/mail/send`, payload, {timeout: 120000}),
   refreshApprovals: () => api.post<{ failed: boolean }>('/information/ecn/approvals/refresh', null, { timeout: 25000 }),
   refreshApproval: (id: string) =>
     api.post<Pick<EcnRecord, 'approval_status' | 'approval_status_key' | 'ipqc_registered'>>(`/information/ecn/${encodeURIComponent(id)}/approval/refresh`, null, { timeout: 25000 }),
