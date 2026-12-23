@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, field_validator
+
+from modules.ecn.people import normalize_submitter
 
 
 NOT_CREATED = "未创建"
+Submitter = Annotated[str, AfterValidator(normalize_submitter)]
 
 
 class EcnRecord(BaseModel):
@@ -25,7 +28,7 @@ class EcnRecord(BaseModel):
     before_change: str = ""
     after_change: str = ""
     change_date: str = ""
-    changed_by: str = ""
+    changed_by: Submitter = ""
     change_category: Literal["software", "material", "drawing", "process", "other"] | None = None
     affected_document: Literal["drawing", "bom", "sop", "sip", "other"] | None = None
     approved_by: str = ""
@@ -36,6 +39,13 @@ class EcnRecord(BaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     extra_fields: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("extra_fields")
+    @classmethod
+    def normalize_issuer(cls, fields: dict[str, str]) -> dict[str, str]:
+        if "issuer" in fields:
+            fields["issuer"] = normalize_submitter(fields["issuer"])
+        return fields
 
 
 class EcnRecordsResponse(BaseModel):
@@ -48,6 +58,7 @@ class EcnRecordsResponse(BaseModel):
     bootstrapped: bool = False
     next_ecn_number: str
     changed_by_options: list[str] = Field(default_factory=list)
+    submitter_emails: dict[str, str] = Field(default_factory=dict)
     status_options: list[str] = Field(default_factory=list)
     approval_status_options: list[str] = Field(default_factory=list)
     table: Literal["eng", "ipqc"] = "eng"
@@ -61,7 +72,7 @@ class EcnCreateRequest(BaseModel):
     before_change: str = Field(default="", max_length=500)
     after_change: str = Field(default="", max_length=500)
     change_date: date | None = None
-    changed_by: str = Field(min_length=1, max_length=120)
+    changed_by: Submitter = Field(min_length=1, max_length=120)
     change_category: Literal["software", "material", "drawing", "process", "other"] | None = None
     affected_document: Literal["drawing", "bom", "sop", "sip", "other"] | None = None
 
@@ -80,7 +91,7 @@ class EcnUpdateRequest(BaseModel):
     before_change: str = Field(max_length=500)
     after_change: str = Field(max_length=500)
     change_date: str = Field(max_length=80)
-    changed_by: str = Field(max_length=120)
+    changed_by: Submitter = Field(max_length=120)
     change_category: Literal["software", "material", "drawing", "process", "other"] | None = None
     affected_document: Literal["drawing", "bom", "sop", "sip", "other"] | None = None
     approved_by: str = Field(max_length=120)
@@ -136,6 +147,13 @@ class EcnRiskScanLog(BaseModel):
     details: dict = Field(default_factory=dict)
 
 
+class EcnScanNotification(BaseModel):
+    status: Literal["pending", "sent", "failed", "unconfigured", "no_alerts", "no_match"]
+    recipients: list[str] = Field(default_factory=list)
+    cc: list[str] = Field(default_factory=list)
+    unmatched: list[str] = Field(default_factory=list)
+
+
 class EcnRiskScanResult(BaseModel):
     id: str
     scan_date: str
@@ -149,4 +167,5 @@ class EcnRiskScanResult(BaseModel):
     process: list[str] = Field(default_factory=list)
     process_logs: list[EcnRiskScanLog] = Field(default_factory=list)
     total_alerts: int = 0
+    notification: EcnScanNotification | None = None
     categories: list[dict] = Field(default_factory=list)

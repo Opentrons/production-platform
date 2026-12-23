@@ -51,7 +51,7 @@ class BridgeEmailSender:
         if not to_address:
             raise BridgeEmailError("Email recipient is missing")
         if self.settings.provider == "gmail":
-            self._send_gmail(to_address, subject, body)
+            self.send_gmail_message(self.settings.gmail_token_path, self._message(to_address, subject, body))
             return
         self._send_smtp(to_address, subject, body)
 
@@ -64,8 +64,8 @@ class BridgeEmailSender:
         message.set_content(body)
         return message
 
-    def _send_gmail(self, to_address: str, subject: str, body: str) -> None:
-        token_path = self.settings.gmail_token_path
+    @staticmethod
+    def send_gmail_message(token_path: Path, message: EmailMessage) -> None:
         if not token_path.is_file():
             raise BridgeEmailError("Gmail OAuth token file is not configured")
         try:
@@ -76,7 +76,6 @@ class BridgeEmailSender:
                 token_path.write_text(credentials.to_json(), encoding="utf-8")
             if not credentials.valid:
                 raise BridgeEmailError("Gmail OAuth credentials are invalid")
-            message = self._message(to_address, subject, body)
             raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
             session = AuthorizedSession(credentials)
             if proxy_url:

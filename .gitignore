@@ -73,6 +73,7 @@ apps/backend/ghelper-test/skill_config.json
 **/auth-files/bridgefloods.env
 **/auth-files/bridgefloods_whitelist.csv
 **/auth-files/bridge-gmail-token.json
+**/auth-files/ecn-gmail-token.json
 **/auth-files/bridge-main-balance-alert-state.json
 **/configs/robot_key
 **/configs/slack.yaml

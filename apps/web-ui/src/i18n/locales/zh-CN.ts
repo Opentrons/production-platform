@@ -270,6 +270,11 @@ export default {
     monitor: {
       dashboard: { scans: '扫描次数', alerts: '累计发现异常', pending: '当前待处理异常', cumulativeHint: '全部扫描发现的异常 ECN 次数，重复出现计入累计', latestHint: '根据最后一次扫描结果' },
       affectedEcns: '个异常 ECN', pendingCheck: '待核对',
+      delivery: {
+        pending: '告警邮件发送中', sent: '告警邮件已发送，含 PDF 报告', failed: '告警邮件发送未确认，请检查发信记录',
+        unconfigured: '未配置 Gmail 发信授权，未发送', no_alerts: '无告警，未发送邮件',
+        no_match: '没有匹配的收件人，未发送邮件', unmatched: '未匹配邮箱的提交人',
+      },
       report: { preview: '预览 PDF', title: 'ECN 风险扫描报告', download: '下载 PDF', filter: '明细提交人', all: '全部提交人', loading: '正在生成报告…', failed: '报告加载失败，请重试。' },
       comparison: {
         totals: 'ENG {eng} 条 · IPQC {ipqc} 条',

@@ -270,6 +270,11 @@ export default {
     monitor: {
       dashboard: { scans: 'Total scans', alerts: 'Cumulative alerts', pending: 'Pending alerts', cumulativeHint: 'Sum of affected ECNs across all scans, including repeats', latestHint: 'Based on the latest scan' },
       affectedEcns: 'affected ECNs', pendingCheck: 'Needs review',
+      delivery: {
+        pending: 'Sending alert email', sent: 'Alert email sent with PDF', failed: 'Delivery unconfirmed. Check the sending account.',
+        unconfigured: 'Gmail is not configured. No email sent.', no_alerts: 'No alerts. No email sent.',
+        no_match: 'No matching recipients. No email sent.', unmatched: 'Submitters without a matching address',
+      },
       report: { preview: 'Preview PDF', title: 'ECN risk scan report', download: 'Download PDF', filter: 'Details by submitter', all: 'All submitters', loading: 'Generating report…', failed: 'Unable to load the report. Please retry.' },
       comparison: {
         totals: 'ENG {eng} · IPQC {ipqc}',

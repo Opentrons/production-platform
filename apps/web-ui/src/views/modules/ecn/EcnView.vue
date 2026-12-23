@@ -133,7 +133,7 @@
                 <td>{{ record.product_name || '—' }}</td>
                 <td class="wide-cell">{{ record.change_item || '—' }}</td>
                 <td><span class="revision">{{ record.before_change || '—' }}</span><ArrowRight :size="14" /><span class="revision">{{ record.after_change || '—' }}</span></td>
-                <td>{{ record.change_date || '—' }}</td><td>{{ record.changed_by || '—' }}</td>
+                <td>{{ record.change_date || '—' }}</td><td :title="submitterEmails[record.changed_by]">{{ record.changed_by || '—' }}</td>
                 <td>
                   <div class="record-statuses">
                     <span class="approval-status" :data-status="record.approval_status_key">{{ approvalLabel(record) }}</span>
@@ -158,6 +158,7 @@
                   <span class="approval-status" :data-status="record.approval_status_key">{{ approvalLabel(record) }}</span>
                   <span class="approval-status" :data-status="record.ipqc_registered ? 'REGISTERED' : 'UNREGISTERED'">{{ t(record.ipqc_registered ? 'ecn.registered' : 'ecn.unregistered') }}</span>
                 </div>
+                <span v-else-if="column.key === 'issuer'" :title="submitterEmails[record.extra_fields.issuer]">{{ record.extra_fields.issuer || '—' }}</span>
                 <template v-else>{{ ipqcValue(record, column.key) || '—' }}</template>
               </td>
               <td><button class="record-menu-trigger" type="button" :aria-label="t('ecn.table.more')" @click="toggleMenu(record, $event)"><Ellipsis :size="20" aria-hidden="true" /></button></td>
@@ -209,6 +210,14 @@
             <button type="button" class="secondary-button report-preview" @click="openReport(result)">
               <FileText :size="16" aria-hidden="true" />{{ t('ecn.monitor.report.preview') }}
             </button>
+          </div>
+          <div v-if="result.notification" class="scan-mail" :data-status="result.notification.status">
+            <strong>{{ t(`ecn.monitor.delivery.${result.notification.status}`) }}</strong>
+            <template v-if="monitorOpen[result.id]">
+              <span v-if="result.notification.recipients.length">{{ t('ecn.mail.to') }}：{{ result.notification.recipients.join(', ') }}</span>
+              <span v-if="result.notification.cc.length">{{ t('ecn.mail.cc') }}：{{ result.notification.cc.join(', ') }}</span>
+              <span v-if="result.notification.unmatched.length">{{ t('ecn.monitor.delivery.unmatched') }}：{{ result.notification.unmatched.join('、') }}</span>
+            </template>
           </div>
           <div v-if="monitorOpen[result.id]" class="monitor-day-body">
             <details class="monitor-process"><summary>{{ t('ecn.monitor.process', { count: monitorLogs(result).length }) }}</summary><div class="monitor-checklist"><div v-for="item in monitorChecklist(result)" :key="item.key" class="monitor-check-item" :class="`is-${item.status}`"><CircleCheck v-if="item.status === 'success'" :size="18" /><X v-else-if="item.status === 'warning' || item.status === 'error'" :size="18" /><span v-else class="monitor-check-dash">—</span><div><strong>{{ t(item.labelKey) }}</strong><small>{{ item.message }}</small></div></div></div><div class="monitor-log-list"><article v-for="(log, index) in monitorLogs(result)" :key="`${log.at}-${index}`" class="monitor-log" :class="`is-${log.status}`"><header><span class="monitor-log-status">{{ t(`ecn.monitor.status.${log.status}`) }}</span><strong>{{ log.title }}</strong><time>{{ formatMonitorDate(log.at) }}</time></header><p>{{ log.message }}</p><small v-if="log.checked_count !== null && log.checked_count !== undefined">{{ t('ecn.monitor.checkedCount', { count: log.checked_count }) }}</small><details v-if="monitorLogIssues(log).length" class="monitor-log-details"><summary>{{ t('ecn.monitor.problemDetails', { count: monitorLogIssues(log).length }) }}</summary><ul class="monitor-log-issues"><li v-for="(issue, issueIndex) in monitorLogIssues(log)" :key="`${issue.message}-${issueIndex}`">{{ issue.message }}</li></ul></details><details v-if="log.details?.missing_records?.length" class="monitor-log-details"><summary>{{ t('ecn.monitor.syncMissing') }}</summary><div class="monitor-log-data">{{ monitorRecordNumbers(log.details.missing_records) }}</div></details><details v-if="log.details?.extra_records?.length" class="monitor-log-details"><summary>{{ t('ecn.monitor.syncExtra') }}</summary><div class="monitor-log-data">{{ monitorRecordNumbers(log.details.extra_records) }}</div></details><details v-if="log.details?.changed_records?.length" class="monitor-log-details"><summary>{{ t('ecn.monitor.syncChanged') }}</summary><div class="monitor-log-data">{{ monitorRecordNumbers(log.details.changed_records) }}</div></details></article></div></details>
@@ -280,7 +289,7 @@
           <label><span>{{ t('ecn.create.afterChange') }}</span><input v-model.trim="createForm.after_change" maxlength="500" :placeholder="t('ecn.create.afterChangePlaceholder')" autocomplete="off" /></label>
           <label><span>{{ t('ecn.create.changeDate') }}</span><input v-model="createForm.change_date" :required="!editRecord" type="date" /></label>
           <label><span>{{ t('ecn.create.changedBy') }}</span><input v-model.trim="createForm.changed_by" :required="!editRecord" list="ecn-changed-by-options" maxlength="120" :placeholder="t('ecn.create.changedByPlaceholder')" autocomplete="off" /></label>
-          <datalist id="ecn-changed-by-options"><option v-for="person in changedByOptions" :key="person" :value="person" /></datalist>
+          <datalist id="ecn-changed-by-options"><option v-for="person in changedByOptions" :key="person" :value="person" :label="submitterEmails[person]" /></datalist>
           <details class="create-options"><summary>{{ t('ecn.create.changeCategory') }}</summary><div class="option-group" role="radiogroup" :aria-label="t('ecn.create.changeCategory')"><label v-for="option in changeCategoryOptions" :key="option"><input v-model="createForm.change_category" type="radio" name="ecn-change-category" :value="option" /><span>{{ t(`ecn.create.categories.${option}`) }}</span></label></div><button v-if="createForm.change_category" class="clear-selection" type="button" @click="createForm.change_category = null">{{ t('ecn.create.clearSelection') }}</button></details>
           <details class="create-options"><summary>{{ t('ecn.create.affectedDocument') }}</summary><div class="option-group" role="radiogroup" :aria-label="t('ecn.create.affectedDocument')"><label v-for="option in affectedDocumentOptions" :key="option"><input v-model="createForm.affected_document" type="radio" name="ecn-affected-document" :value="option" /><span>{{ t(`ecn.create.affectedDocuments.${option}`) }}</span></label></div><button v-if="createForm.affected_document" class="clear-selection" type="button" @click="createForm.affected_document = null">{{ t('ecn.create.clearSelection') }}</button></details>
           <details v-if="editRecord" class="create-options"><summary>{{ t('ecn.edit.additionalFields') }}</summary><label v-for="field in additionalEditFields" :key="field" :for="`ecn-edit-${field}`"><span>{{ t(`ecn.edit.fields.${field}`) }}</span><input :id="`ecn-edit-${field}`" v-model.trim="editForm[field]" :maxlength="field === 'approved_by' || field === 'duro_number' ? 120 : 500" /></label></details>
@@ -451,6 +460,7 @@ const changeCategoryOptions = ['software', 'material', 'drawing', 'process', 'ot
 const affectedDocumentOptions = ['drawing', 'bom', 'sop', 'sip', 'other'] as const
 const nextEcnNumber = ref('')
 const changedByOptions = ref<string[]>([])
+const submitterEmails = ref<Record<string, string>>({})
 const editRecord = ref<EcnRecord | null>(null)
 const editingLoading = ref(false)
 const deleteRecord = ref<EcnRecord | null>(null)
@@ -685,6 +695,7 @@ async function loadRecords(): Promise<void> {
     if (requestId !== listRequestId) return
     approvalOptions.value = [...new Set([...(response.data.approval_status_options || []), ...selectedApprovals.value])]
     records.value = response.data.records; total.value = response.data.total; sourceUrl.value = response.data.source_url; nextEcnNumber.value = response.data.next_ecn_number; changedByOptions.value = response.data.changed_by_options; statusOptions.value = response.data.status_options || []
+    submitterEmails.value = response.data.submitter_emails || {}
     if (response.data.bootstrapped) notice.value = { type: 'success', message: t('ecn.bootstrapComplete') }
   } catch (error) {
     if (requestId === listRequestId) loadError.value = errorMessage(error)
@@ -1012,6 +1023,10 @@ table:not(.ipqc-table) th:nth-child(8), table:not(.ipqc-table) td:nth-child(8) {
 .count-side li { padding: 4px 8px; border: 1px solid #d9e2e8; border-radius: 5px; background: #fff; font: 13px ui-monospace, monospace; }
 .monitor-report-row, .report-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .monitor-report-row { padding-right: 18px; }
+.scan-mail { margin: 0; padding: 0 18px 12px; color: #64748b; font-size: 12px; }
+.scan-mail { display: grid; gap: 5px; overflow-wrap: anywhere; }
+.scan-mail[data-status="sent"] strong { color: #087965; }
+.scan-mail[data-status="failed"] strong, .scan-mail[data-status="unconfigured"] strong { color: #b53936; }
 .monitor-report-row .monitor-day-header { flex: 1 1 340px; min-width: 0; }
 .report-preview { min-height: 34px; margin: 8px 0 8px 16px; font-size: 13px; }
 .report-tools { margin-bottom: 12px; }

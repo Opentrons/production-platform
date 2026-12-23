@@ -15,6 +15,7 @@ from modules.ecn.definition import (
     ecn_comparison_key,
     normalize_ecn_number,
 )
+from modules.ecn.people import CONTACTS, assignee, normalize_submitter
 from modules.ecn.models import (
     NOT_CREATED,
     EcnCreateRequest,
@@ -180,6 +181,9 @@ class EcnService:
                 record.approval_status = source.approval_status
                 record.approval_status_key = source.approval_status_key
                 record.ipqc_registered = source.ipqc_registered
+        options = self.repository.changed_by_options(table) if table != "eng" else self.repository.changed_by_options()
+        names = {normalize_submitter(name) for name in options}
+        names.update(CONTACTS)
         return EcnRecordsResponse(
             records=listed_records,
             approval_status_options=sorted({row.approval_status for row in approvals.values()}),
@@ -188,7 +192,8 @@ class EcnService:
             page_size=page_size,
             bootstrapped=bootstrapped,
             next_ecn_number=self._next_ecn_number(table=table),
-            changed_by_options=self.repository.changed_by_options(table) if table != "eng" else self.repository.changed_by_options(),
+            changed_by_options=sorted(names),
+            submitter_emails={name: CONTACTS[owner] for name in names if (owner := assignee(name))},
             status_options=self.repository.status_options(table) if hasattr(self.repository, "status_options") else [],
             source_url=self._master(table)[2],
             table=table,

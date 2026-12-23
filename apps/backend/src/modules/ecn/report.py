@@ -21,6 +21,7 @@ from reportlab.platypus import CondPageBreak, PageBreak, Paragraph, SimpleDocTem
 
 from modules.ecn.definition import normalize_ecn_number
 from modules.ecn.models import EcnRecord
+from modules.ecn.people import normalize_submitter
 
 
 CHECKS = {
@@ -90,9 +91,9 @@ def report_snapshot(result: dict, eng: list[EcnRecord], ipqc: list[EcnRecord], *
         owner = ""
         if key in engineering:
             owner = engineering[key].changed_by.strip()
-        elif key in quality:
+        if owner.lower() in {"", "/", "-", "—", "n/a"} and key in quality:
             owner = quality[key].extra_fields.get("issuer", "").strip()
-        return UNKNOWN if owner.lower() in {"", "/", "-", "—", "n/a"} else owner
+        return UNKNOWN if owner.lower() in {"", "/", "-", "—", "n/a"} else normalize_submitter(owner)
 
     def add(number: str, message: str) -> None:
         key = _key(number)

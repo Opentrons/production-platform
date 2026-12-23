@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import re
 import threading
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from typing import Any
 from uuid import uuid4
 
@@ -10,6 +12,8 @@ from core.logging import get_logger
 from core.persistence import get_message_database
 from modules.ecn.definition import ecn_comparison_key, normalize_ecn_number
 from modules.ecn.models import EcnRecord
+from modules.ecn.notifications import notification_for, scan_message
+from modules.ecn.people import normalize_submitter
 from modules.ecn.report import report_snapshot, update_alert_counts
 from modules.ecn.service import EcnService
 
@@ -24,8 +28,9 @@ _NUMBER_RE = re.compile(r"\d+")
 
 
 class EcnMonitorService:
-    def __init__(self, ecn_service: EcnService) -> None:
+    def __init__(self, ecn_service: EcnService, send_mail: Callable[[EmailMessage], None] | None = None) -> None:
         self.ecn_service = ecn_service
+        self.send_mail = send_mail
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -240,8 +245,23 @@ class EcnMonitorService:
             "process_logs": process_logs, "categories": grouped,
         }
         update_alert_counts(result)
-        self.results.insert_one({**result, "report": report_snapshot(result, eng, ipqc)})
+        snapshot = report_snapshot(result, eng, ipqc)
+        notification = notification_for(snapshot)
+        if notification.status == "pending" and self.send_mail is None:
+            notification.status = "unconfigured"
+        result["notification"] = notification.model_dump()
+        document = {**result, "report": snapshot}
+        self.results.insert_one(document)
         self.settings.update_one({"_id": "default"}, {"$set": {"last_run_at": finished}}, upsert=True)
+        if notification.status == "pending" and self.send_mail is not None:
+            try:
+                self.send_mail(scan_message(document, notification))
+                notification.status = "sent"
+            except Exception as exc:
+                notification.status = "failed"
+                logger.error("ECN 告警邮件发送失败: scan=%s, error=%s", result["_id"], type(exc).__name__)
+            result["notification"] = notification.model_dump()
+            self.results.update_one({"_id": result["_id"]}, {"$set": {"notification": result["notification"]}})
         result["id"] = str(result.pop("_id", ""))
         return result
 
@@ -278,6 +298,13 @@ class EcnMonitorService:
             result["report"] = report_snapshot(
                 result, repository.master_records("eng"), repository.master_records("ipqc"), historical=True,
             )
+        else:
+            report = result["report"]
+            for item in report["items"]:
+                item["submitter"] = normalize_submitter(item["submitter"])
+            report["sync_owners"] = {
+                number: normalize_submitter(owner) for number, owner in report.get("sync_owners", {}).items()
+            }
         return result
 
     def start(self) -> None:

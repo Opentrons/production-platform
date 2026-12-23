@@ -54,3 +54,26 @@ The Bridge token module uses these git-ignored files in this directory:
 Keep every file at mode `600`. `bridgefloods.env` must contain a non-empty
 `BRIDGEFLOODS_ACCESS_TOKEN` or `BRIDGEFLOODS_REFRESH_TOKEN`; variable names without values do
 not configure the service. The application-level paths are set in `apps/backend/.env`.
+
+## ECN scan notifications
+
+Run the following from the repository root and select the ECN sending account:
+
+```sh
+PRODUCTION_PLATFORM_RUN_ENV=dev PYTHONPATH=apps/backend/src .venv/bin/python apps/backend/scripts/authorize_ecn_gmail.py
+```
+
+The script creates `apps/backend/auth-files/ecn-gmail-token.json` with mode
+`600` and refuses to overwrite a previous grant. Keep it out of Git.
+Manual and scheduled scans use the platform alert Gmail grant by default.
+Set `PRODUCTION_PLATFORM_ECN_GMAIL_TOKEN_PATH` to an absolute path to use a
+separate Gmail send grant, or set it to an empty string to disable delivery.
+Restart the backend after changing the grant. The authorized account sends
+one summary with the scan PDF to matched owners, copying Frank and Andy
+unless already recipients. With no matched owners no email is sent. Viewing saved
+results or downloading a report never sends mail.
+
+The ECN directory and explicit delegate rules live in
+`src/modules/ecn/people.py`. Unmatched names remain in the report and are
+never used as destination addresses. Check the scan's delivery status before
+repeating a scan; each new scan can send a new message.

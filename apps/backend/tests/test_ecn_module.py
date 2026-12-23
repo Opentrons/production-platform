@@ -7,6 +7,7 @@ from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import httpx
+import mongomock
 import pytest
 from fastapi.testclient import TestClient
 from fastapi import FastAPI
@@ -17,6 +18,8 @@ from modules.ecn.approval import populate_approvals, refresh_approvals
 from modules.ecn.definition import ECN_FOLDER_ID, ecn_comparison_key
 from modules.ecn.models import EcnCreateRequest, EcnMonitorSettings, EcnRecord, EcnRiskScanResult, EcnUpdateRequest
 from modules.ecn.monitor import EcnMonitorService
+from modules.ecn.notifications import notification_for
+from modules.ecn.people import CONTACTS, assignee, normalize_submitter
 from modules.ecn.report import render_report, report_snapshot, submitter_counts, update_alert_counts
 from modules.ecn.routes import ecn_monitor_service, router
 from modules.ecn.service import (
@@ -145,6 +148,107 @@ def test_historical_counts_only_include_identifiable_distinct_ecns():
     assert result["total_alerts"] == result["process_logs"][-1]["alert_count"] == 2
     assert result["process"][-1] == result["process_logs"][-1]["message"] == "扫描完成，发现 2 个异常 ECN"
     assert "missing_eng" not in result["categories"][0]["details"][0]
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("FRANK", "Frank Zhang"), ("Kenke.Ke", "Kenke Ke"), ("liang.zhou", "Liang"),
+    ("Ken", "Kenke Ke"),
+    ("LeoLiang", "Leo Liang"), ("jerome.li@opentrons.com", "Jerome Li"),
+    ("Stephen", "Stephen Yu"), ("Peter", "Peter Li"), ("zane.wang", "Zane Wang"),
+    ("Andy", "Andy Hu"), ("YAN", "Yan Shao"),
+])
+def test_submitter_names_and_emails_match_both_tables(raw, expected):
+    record = EcnRecord(id="row", changed_by=raw, extra_fields={"issuer": raw})
+    assert record.changed_by == record.extra_fields["issuer"] == expected
+    assert assignee(CONTACTS[expected]) == expected
+
+
+@pytest.mark.parametrize("name", [
+    "Wei", "Xiong Wei", "Simon.yuan", "Brian", "Barin", "somebody@example.org", "Frank, Leo",
+])
+def test_unlisted_people_keep_original_name_and_receive_no_mail(name):
+    assert normalize_submitter(name) == name
+    assert assignee(name) is None
+    notification = notification_for({"items": [{"submitter": name}]})
+    assert notification.status == "no_match"
+    assert notification.unmatched == [name]
+    assert not notification.recipients and not notification.cc
+
+
+def scan_with_mail(monkeypatch, records, sender, trigger="manual", limit=0):
+    database = mongomock.MongoClient().db
+    monkeypatch.setattr("modules.ecn.monitor.get_message_database", lambda: database)
+    service = Mock()
+    service.repository.master_records.side_effect = [records, []]
+    service.check_sync.return_value = Mock(in_sync=True, google_total=len(records))
+    monitor = EcnMonitorService(service, send_mail=sender)
+    monitor.save_settings({"scan_limit": limit})
+    result = EcnRiskScanResult.model_validate(monitor.scan(["master_links"], trigger))
+    assert monitor.list_results()[0]["notification"] == result.notification.model_dump()
+    assert monitor.get_report(result.id)["total_alerts"] == result.total_alerts
+    return result
+
+
+@pytest.mark.parametrize("trigger", ["manual", "scheduled"])
+def test_email_only_assigns_current_findings_with_pdf(monkeypatch, trigger):
+    sender = Mock()
+    names = ["Zane"] * 3 + ["Bruce", "Brain", "Yan", "yan.shao", "LeoLiang", "Simon.yuan", "Andy"]
+    rows = [EcnRecord(id=str(index), ecn_number=f"ECN-{index:04d}", changed_by=name)
+            for index, name in enumerate(names, 1)]
+    rows.append(EcnRecord(id="11", ecn_number="ECN-0011", changed_by="Stephen", record_url="present"))
+    rows.append(EcnRecord(id="12", ecn_number="ECN-0012", changed_by="Peter"))
+    rows.append(EcnRecord(id="13", ecn_number="ECN-0013", changed_by="Leo"))
+    result = scan_with_mail(monkeypatch, rows, sender, trigger, limit=10)
+    assert result.notification.status == "sent"
+    assert result.notification.unmatched == ["Simon.yuan"]
+    sender.assert_called_once()
+    message = sender.call_args.args[0]
+    assert [address.addr_spec for address in message["To"].addresses] == [
+        "andy.hu@opentrons.com", "leoliang@opentrons.com", "peter.li@opentrons.com", "yan.shao@opentrons.com",
+    ]
+    assert message["Cc"] == "frank@opentrons.com"
+    body = message.get_body().get_content()
+    assert ("手动触发" if trigger == "manual" else "自动触发") in body
+    assert "9 个异常 ECN" in body and "附件中的 PDF 报告" in body
+    assert "Peter Li：2 个" in body and "Yan Shao：3 个" in body
+    assert "Simon.yuan：1 个" in body
+    assert "ECN-" not in body and "ENG 总表缺少 ECN link" not in body
+    attachment, = message.iter_attachments()
+    assert attachment.get_content_type() == "application/pdf"
+    pdf = PdfReader(BytesIO(attachment.get_content()))
+    details = "".join(page.extract_text() for page in pdf.pages)
+    assert "Simon.yuan" in details and "ECN-0004" in details and "ECN-0005" in details
+
+
+def test_scan_without_matched_alerts_skips_email_and_cc(monkeypatch):
+    sender = Mock()
+    assert scan_with_mail(monkeypatch, [], sender).notification.status == "no_alerts"
+    rows = [EcnRecord(id="1", ecn_number="ECN-0001", changed_by="Wei")]
+    assert scan_with_mail(monkeypatch, rows, sender).notification.status == "no_match"
+    sender.assert_not_called()
+
+
+@pytest.mark.parametrize(("owners", "cc"), [
+    (["Ken"], ["frank@opentrons.com", "andy.hu@opentrons.com"]),
+    (["Frank"], ["andy.hu@opentrons.com"]),
+    (["Andy"], ["frank@opentrons.com"]),
+    (["Frank", "Andy"], []),
+])
+def test_scan_copies_frank_and_andy_only_once(owners, cc):
+    notification = notification_for({"items": [{"submitter": name} for name in owners]})
+    assert notification.cc == cc
+    assert not set(notification.cc).intersection(notification.recipients)
+
+
+def test_frank_not_duplicated_and_failed_delivery_keeps_report(monkeypatch):
+    rows = [EcnRecord(id="1", ecn_number="ECN-0001", changed_by="Frank")]
+    sender = Mock(side_effect=TimeoutError())
+    result = scan_with_mail(monkeypatch, rows, sender)
+    assert result.notification.status == "failed"
+    assert result.notification.recipients == ["frank@opentrons.com"]
+    assert sender.call_args.args[0]["Cc"] == "andy.hu@opentrons.com"
+    sender.assert_called_once()
+    assert scan_with_mail(monkeypatch, rows, None).notification.status == "unconfigured"
 
 
 def test_report_snapshot_groups_both_tables_and_deduplicates_delays():
@@ -508,7 +612,9 @@ def test_first_list_imports_google_master_into_repository() -> None:
     assert response.records[0].ecn_title == "913-00061 Drawing Update"
     assert response.records[0].record_url.endswith("/record/edit")
     assert response.next_ecn_number == "ECN-0578"
-    assert response.changed_by_options == ["Leo"]
+    assert "Leo Liang" in response.changed_by_options
+    assert "Leo" not in response.changed_by_options
+    assert response.submitter_emails["Leo Liang"] == "leoliang@opentrons.com"
 
 
 def test_sync_check_reports_changed_and_missing_rows() -> None:
@@ -562,7 +668,7 @@ def test_create_ecn_creates_year_folder_record_folder_and_template_copy() -> Non
     assert result.record.product_name == "Flex"
     assert result.record.change_item == "D13、D18 Diode"
     assert result.record.change_date == "2026/10/18"
-    assert result.record.changed_by == "Leo"
+    assert result.record.changed_by == "Leo Liang"
     assert result.record.change_category == "drawing"
     assert result.record.affected_document == "sop"
     assert result.spreadsheet_url.endswith("/new-sheet/edit")
@@ -578,10 +684,10 @@ def test_create_ecn_creates_year_folder_record_folder_and_template_copy() -> Non
         assert written[f"'工程变更通知单'!{cell}"] == ("TRUE" if option == "sop" else "FALSE")
     assert driver.rows[-1][4].value == "D13、D18 Diode"
     assert driver.rows[-1][7].value == "2026/10/18"
-    assert driver.rows[-1][8].value == "Leo"
+    assert driver.rows[-1][8].value == "Leo Liang"
     listed = service.list_records().records[0]
     assert (listed.change_item, listed.change_date, listed.changed_by) == (
-        "D13、D18 Diode", "2026/10/18", "Leo",
+        "D13、D18 Diode", "2026/10/18", "Leo Liang",
     )
     assert service.check_sync().in_sync is True
 

@@ -8,6 +8,7 @@ from core.persistence import get_message_database
 from modules.ecn.approval import populate_approvals
 from modules.ecn.definition import ecn_comparison_key
 from modules.ecn.models import EcnRecord
+from modules.ecn.people import normalize_submitter
 from pymongo import UpdateOne
 
 
@@ -102,13 +103,20 @@ class MongoEcnRepository:
         filters: list[dict[str, Any]] = [selector]
         if search:
             expression = {"$regex": re.escape(search), "$options": "i"}
+            person_field = "extra_fields.issuer" if table == "ipqc" else "changed_by"
+            query_name = normalize_submitter(search).casefold()
+            people = [
+                name for name in self.changed_by_options(table)
+                if query_name in normalize_submitter(name).casefold()
+            ]
             filters.append({"$or": [
                     {"ecn_number": expression},
                     {"ecn_title": expression},
                     {"form_number": expression},
                     {"product_name": expression},
                     {"change_item": expression},
-                    {"changed_by": expression},
+                    {person_field: expression},
+                    {person_field: {"$in": people}},
                 ]})
         if status:
             filters.append({"extra_fields.status": status})
@@ -207,7 +215,8 @@ class MongoEcnRepository:
         return int(documents[0]["_ecn_sequence_number"])
 
     def changed_by_options(self, table: str = "eng") -> list[str]:
-        return sorted(value for value in self._collection().distinct("changed_by", self._selector(table))
+        field = "extra_fields.issuer" if table == "ipqc" else "changed_by"
+        return sorted(value for value in self._collection().distinct(field, self._selector(table))
                       if isinstance(value, str) and value.strip())
 
     def insert_created(self, record: EcnRecord) -> None:
