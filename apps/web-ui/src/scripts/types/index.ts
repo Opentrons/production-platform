@@ -107,6 +107,9 @@ export interface InformationFilesResponse {
 
 export interface EcnRecord {
   id: string
+  approval_status: string
+  approval_status_key: string
+  ipqc_registered: boolean
   table: 'eng' | 'ipqc'
   source_row: number
   ecn_number: string
@@ -141,7 +144,9 @@ export interface EcnRecordsResponse {
   bootstrapped: boolean
   next_ecn_number: string
   changed_by_options: string[]
+  submitter_emails: Record<string, string>
   status_options: string[]
+  approval_status_options: string[]
   table: 'eng' | 'ipqc'
 }
 
@@ -222,6 +227,12 @@ export interface EcnRiskScanLog {
   details?: Record<string, any>
 }
 export interface EcnRiskScanResult {
+  notification?: {
+    status: 'pending' | 'sent' | 'failed' | 'unconfigured' | 'no_alerts' | 'no_match'
+    recipients: string[]
+    cc: string[]
+    unmatched: string[]
+  } | null
   scan_limit: EcnScanLimit
   id: string; scan_date: string; scanned_at: string; started_at: string; finished_at: string
   trigger: string; selected_items: string[]; sync_records: Record<string, any>[]

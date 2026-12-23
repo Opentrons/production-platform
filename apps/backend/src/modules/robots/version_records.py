@@ -771,6 +771,7 @@ def _save_capture(normalized_product_type: str, test_entry: dict[str, Any]) -> d
         if existing and existing.get("product_type") not in (None, normalized_product_type):
             raise ValueError("该条码已用于其他产品类型")
         tests = dict(existing.get("tests") or {}) if existing else {}
+        previous = tests.get(test_key)
         tests[test_key] = test_entry
         now = _utc_now()
         collection.update_one(
@@ -797,9 +798,34 @@ def _save_capture(normalized_product_type: str, test_entry: dict[str, Any]) -> d
         "created": existing is None,
         "storage": _storage_label(),
         "test_key": test_key,
+        "previous_test": _serialize_test_entry(previous) if previous and not previous.get("comparison_status") else None,
         "test": test_entry,
         "record": _serialize_document(stored),
     }
+
+
+def record_comparison(record_id: str, test_key: str, queried_at: str, status: str, previous_failed: bool) -> int:
+    if not re.fullmatch(r"(?:test\w*|duro_[a-f0-9]{64})", test_key) or not queried_at:
+        raise ValueError("无效的测试记录")
+    collection = _get_collection()
+    ids = [record_id, ObjectId(record_id)] if ObjectId.is_valid(record_id) else [record_id]
+    entry = f"tests.{test_key}"
+    selector = {"_id": {"$in": ids}, f"{entry}.queried_at": queried_at}
+    with _PERSIST_LOCK:
+        result = collection.find_one_and_update(
+            {**selector, f"{entry}.comparison_status": {"$exists": False}},
+            {
+                "$set": {f"{entry}.comparison_status": status},
+                "$inc": {"alert_count": int(status == "FAIL") + int(previous_failed)},
+            },
+            projection={"alert_count": 1},
+            return_document=True,
+        )
+        if result is None:
+            result = collection.find_one({**selector, f"{entry}.comparison_status": status}, {"alert_count": 1})
+    if result is None:
+        raise LookupError("版本记录已更新，请刷新")
+    return result["alert_count"]
 
 
 def list_history(*, page: int = 1, page_size: int = 100) -> dict[str, Any]:

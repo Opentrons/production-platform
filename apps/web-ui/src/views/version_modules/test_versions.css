@@ -108,6 +108,36 @@
 .test-versions-tab.is-active strong { background: #d9f0e9; color: #1e7d6b; }
 
 .test-versions-panel { min-width: 0; }
+.version-dashboard {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 18px 0;
+}
+.version-metric {
+  --metric-color: #335c85;
+  position: relative;
+  padding: 14px 17px 16px;
+  border: 1px solid #d9e1e5;
+  border-radius: 9px;
+  background: white;
+  font-variant-numeric: tabular-nums;
+  color: #586c7a;
+  font-size: 12px;
+}
+.version-metric.is-rate { --metric-color: #087965; }
+.version-metric.is-pending { --metric-color: #a25c0d; }
+.version-metric.is-alerts { --metric-color: #b53936; }
+.metric-title { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
+.metric-title .el-icon { font-size: 17px; color: var(--metric-color); }
+.metric-title .el-icon[tabindex] { cursor: help; font-size: 14px; color: #7c8d99; }
+.version-metric strong { display: block; margin: 8px 0 5px; font-size: 27px; line-height: 1.15; color: var(--metric-color); }
+.metric-track { height: 4px; position: absolute; bottom: 0; inset-inline: 8px; background: #e7efed; border-radius: 4px; }
+.metric-track div { height: 100%; background: #229a82; border-radius: inherit; }
+@media (max-width: 880px) {
+  .version-dashboard { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .version-metric { padding: 12px; }
+}
 .test-versions-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

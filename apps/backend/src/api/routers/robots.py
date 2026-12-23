@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 from fastapi.concurrency import run_in_threadpool
 
 import core.config as setting
@@ -180,6 +183,26 @@ async def list_robot_version_history(page: int = 1, page_size: int = 100):
             page=page,
             page_size=page_size,
         )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail={"message": str(exc)}) from exc
+
+
+class ComparisonResult(BaseModel):
+    test_key: str
+    queried_at: str
+    status: Literal["PASS", "FAIL", "TODO", "N/A"]
+    previous_failed: bool = False
+
+
+@router.post("/robots/version-history/{record_id}/comparison")
+async def record_version_comparison(record_id: str, result: ComparisonResult):
+    try:
+        count = await run_in_threadpool(version_record_service.record_comparison, record_id, **result.model_dump())
+        return {"alert_count": count}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail={"message": str(exc)}) from exc
 

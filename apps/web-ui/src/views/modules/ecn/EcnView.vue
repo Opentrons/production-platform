@@ -11,7 +11,7 @@
             <ExternalLink :size="17" aria-hidden="true" />
             {{ t('ecn.openMaster') }}
           </a>
-          <button class="secondary-button" type="button" :disabled="syncing || loading" :aria-busy="syncing" @click="refreshRecords">
+          <button class="secondary-button" type="button" :disabled="syncing || loading || !!refreshingApproval" :aria-busy="syncing" @click="refreshRecords">
             <RefreshCw :size="17" :class="{ spinning: syncing }" aria-hidden="true" />
             {{ syncing ? t('ecn.syncing') : t('common.actions.refresh') }}
           </button>
@@ -55,9 +55,23 @@
           <div>
             <div class="records-title">
               <h2 id="ecn-records-title">{{ t('ecn.table.title') }}</h2>
+              <div class="status-filter">
+                {{ t('ecn.recordStatus') }}
+                <el-select v-model="recordFilters" multiple clearable collapse-tags collapse-tags-tooltip
+                  :max-collapse-tags="2" :aria-label="t('ecn.recordStatus')" :placeholder="t('ecn.table.allStatuses')"
+                  class="record-status-select" @change="applyStatusFilter">
+                  <el-option-group :label="t('ecn.approvalStatus')">
+                    <el-option v-for="option in approvalOptions" :key="option" :label="option" :value="option" />
+                  </el-option-group>
+                  <el-option-group :label="t('ecn.registrationStatus')">
+                    <el-option :label="t('ecn.registered')" value="ipqc:yes" />
+                    <el-option :label="t('ecn.unregistered')" value="ipqc:no" />
+                  </el-option-group>
+                </el-select>
+              </div>
               <label v-if="activeTable === 'ipqc'" class="status-filter">
                 {{ t('ecn.ipqc.columns.status') }}
-                <select v-model="statusFilter" :aria-label="t('ecn.table.statusFilter')" @change="applyStatusFilter">
+                <select v-model="statusFilter" :aria-label="t('ecn.ipqc.columns.status')" @change="applyStatusFilter">
                   <option value="">{{ t('ecn.table.allStatuses') }}</option>
                   <option v-for="option in statusOptions" :key="option" :value="option">{{ option }}</option>
                 </select>
@@ -106,6 +120,7 @@
               </button></th><th>{{ t('ecn.table.product') }}</th>
               <th>{{ t('ecn.table.changeItem') }}</th><th>{{ t('ecn.table.revision') }}</th>
               <th>{{ t('ecn.table.changeDate') }}</th><th>{{ t('ecn.table.changedBy') }}</th>
+              <th>{{ t('ecn.recordStatus') }}</th>
               <th>{{ t('ecn.table.actions') }}</th>
             </tr></thead>
             <tbody>
@@ -118,7 +133,13 @@
                 <td>{{ record.product_name || '—' }}</td>
                 <td class="wide-cell">{{ record.change_item || '—' }}</td>
                 <td><span class="revision">{{ record.before_change || '—' }}</span><ArrowRight :size="14" /><span class="revision">{{ record.after_change || '—' }}</span></td>
-                <td>{{ record.change_date || '—' }}</td><td>{{ record.changed_by || '—' }}</td>
+                <td>{{ record.change_date || '—' }}</td><td :title="submitterEmails[record.changed_by]">{{ record.changed_by || '—' }}</td>
+                <td>
+                  <div class="record-statuses">
+                    <span class="approval-status" :data-status="record.approval_status_key">{{ approvalLabel(record) }}</span>
+                    <span class="approval-status" :data-status="record.ipqc_registered ? 'REGISTERED' : 'UNREGISTERED'">{{ t(record.ipqc_registered ? 'ecn.registered' : 'ecn.unregistered') }}</span>
+                  </div>
+                </td>
                 <td><button class="record-menu-trigger" type="button" :aria-label="t('ecn.table.more')" :title="t('ecn.table.more')" :aria-expanded="menuRecord?.id === record.id" @click="toggleMenu(record, $event)" @mouseenter="cancelMenuClose" @mouseleave="scheduleMenuClose"><Ellipsis :size="20" aria-hidden="true" /></button></td>
               </tr>
             </tbody>
@@ -132,7 +153,14 @@
             </colgroup>
             <thead><tr><th v-for="column in visibleIpqcColumns" :key="column.key">{{ t(column.label) }}</th><th>{{ t('ecn.table.actions') }}</th></tr></thead>
             <tbody><tr v-for="record in records" :key="record.id">
-              <td v-for="column in visibleIpqcColumns" :key="column.key">{{ ipqcValue(record, column.key) || '—' }}</td>
+              <td v-for="column in visibleIpqcColumns" :key="column.key">
+                <div v-if="column.key === 'approval_status'" class="record-statuses">
+                  <span class="approval-status" :data-status="record.approval_status_key">{{ approvalLabel(record) }}</span>
+                  <span class="approval-status" :data-status="record.ipqc_registered ? 'REGISTERED' : 'UNREGISTERED'">{{ t(record.ipqc_registered ? 'ecn.registered' : 'ecn.unregistered') }}</span>
+                </div>
+                <span v-else-if="column.key === 'issuer'" :title="submitterEmails[record.extra_fields.issuer]">{{ record.extra_fields.issuer || '—' }}</span>
+                <template v-else>{{ ipqcValue(record, column.key) || '—' }}</template>
+              </td>
               <td><button class="record-menu-trigger" type="button" :aria-label="t('ecn.table.more')" @click="toggleMenu(record, $event)"><Ellipsis :size="20" aria-hidden="true" /></button></td>
             </tr></tbody>
           </table>
@@ -164,28 +192,46 @@
             </button>
           </div>
         </header>
+        <div class="monitor-dashboard" aria-live="polite">
+          <div><span>{{ t('ecn.monitor.dashboard.scans') }}</span><strong>{{ monitorSummary ? monitorSummary.scan_count.toLocaleString() : '—' }}</strong></div>
+          <div><span>{{ t('ecn.monitor.dashboard.alerts') }}</span><strong>{{ monitorSummary ? monitorSummary.total_alerts.toLocaleString() : '—' }}</strong><small>{{ t('ecn.monitor.dashboard.cumulativeHint') }}</small></div>
+          <div><span>{{ t('ecn.monitor.dashboard.pending') }}</span><strong class="pending-count">{{ monitorSummary ? monitorSummary.pending_alerts.toLocaleString() : '—' }}</strong><small>{{ t('ecn.monitor.dashboard.latestHint') }}{{ monitorSummary?.last_scanned_at ? ' · ' + formatMonitorDate(monitorSummary.last_scanned_at) : '' }}</small></div>
+        </div>
         <div v-if="monitorRunning" class="monitor-progress" role="status"><RefreshCw class="spinning" :size="17" /><span v-for="line in monitorProgress" :key="line">{{ line }}</span></div>
         <div v-if="monitorError" class="notice is-error" role="alert">{{ monitorError }}</div>
         <div v-if="!monitorResults.length && !monitorLoading" class="state-box"><FileSpreadsheet :size="28" /><strong>{{ t('ecn.monitor.empty') }}</strong></div>
         <div v-else-if="monitorLoading" class="state-box"><RefreshCw class="spinning" :size="24" /><span>{{ t('ecn.monitor.loading') }}</span></div>
         <div v-for="result in monitorResults" :key="result.id" class="monitor-day">
-          <button class="monitor-day-header" type="button" @click="toggleMonitorDay(result.id)">
-            <span><strong>{{ result.scan_date }}</strong><small>{{ result.trigger === 'scheduled' ? t('ecn.monitor.scheduled') : t('ecn.monitor.manual') }} · {{ formatMonitorDate(result.scanned_at) }} · {{ scanRangeLabel(result.scan_limit) }}</small></span>
-            <span class="monitor-summary"><b :class="{ 'has-alerts': result.total_alerts > 0 }">{{ result.total_alerts }}</b>{{ t('ecn.monitor.alerts') }}<span>{{ monitorOpen[result.id] ? t('ecn.monitor.collapse') : t('ecn.monitor.expand') }}</span></span>
-          </button>
+          <div class="monitor-report-row">
+            <button class="monitor-day-header" type="button" @click="toggleMonitorDay(result.id)">
+              <span><strong>{{ result.scan_date }}</strong><small>{{ result.trigger === 'scheduled' ? t('ecn.monitor.scheduled') : t('ecn.monitor.manual') }} · {{ formatMonitorDate(result.scanned_at) }} · {{ scanRangeLabel(result.scan_limit) }}</small></span>
+              <span class="monitor-summary"><b :class="{ 'has-alerts': result.total_alerts > 0 }">{{ result.total_alerts }}</b>{{ t('ecn.monitor.affectedEcns') }}<span>{{ monitorOpen[result.id] ? t('ecn.monitor.collapse') : t('ecn.monitor.expand') }}</span></span>
+            </button>
+            <button type="button" class="secondary-button report-preview" @click="openReport(result)">
+              <FileText :size="16" aria-hidden="true" />{{ t('ecn.monitor.report.preview') }}
+            </button>
+          </div>
+          <div v-if="result.notification" class="scan-mail" :data-status="result.notification.status">
+            <strong>{{ t(`ecn.monitor.delivery.${result.notification.status}`) }}</strong>
+            <template v-if="monitorOpen[result.id]">
+              <span v-if="result.notification.recipients.length">{{ t('ecn.mail.to') }}：{{ result.notification.recipients.join(', ') }}</span>
+              <span v-if="result.notification.cc.length">{{ t('ecn.mail.cc') }}：{{ result.notification.cc.join(', ') }}</span>
+              <span v-if="result.notification.unmatched.length">{{ t('ecn.monitor.delivery.unmatched') }}：{{ result.notification.unmatched.join('、') }}</span>
+            </template>
+          </div>
           <div v-if="monitorOpen[result.id]" class="monitor-day-body">
             <details class="monitor-process"><summary>{{ t('ecn.monitor.process', { count: monitorLogs(result).length }) }}</summary><div class="monitor-checklist"><div v-for="item in monitorChecklist(result)" :key="item.key" class="monitor-check-item" :class="`is-${item.status}`"><CircleCheck v-if="item.status === 'success'" :size="18" /><X v-else-if="item.status === 'warning' || item.status === 'error'" :size="18" /><span v-else class="monitor-check-dash">—</span><div><strong>{{ t(item.labelKey) }}</strong><small>{{ item.message }}</small></div></div></div><div class="monitor-log-list"><article v-for="(log, index) in monitorLogs(result)" :key="`${log.at}-${index}`" class="monitor-log" :class="`is-${log.status}`"><header><span class="monitor-log-status">{{ t(`ecn.monitor.status.${log.status}`) }}</span><strong>{{ log.title }}</strong><time>{{ formatMonitorDate(log.at) }}</time></header><p>{{ log.message }}</p><small v-if="log.checked_count !== null && log.checked_count !== undefined">{{ t('ecn.monitor.checkedCount', { count: log.checked_count }) }}</small><details v-if="monitorLogIssues(log).length" class="monitor-log-details"><summary>{{ t('ecn.monitor.problemDetails', { count: monitorLogIssues(log).length }) }}</summary><ul class="monitor-log-issues"><li v-for="(issue, issueIndex) in monitorLogIssues(log)" :key="`${issue.message}-${issueIndex}`">{{ issue.message }}</li></ul></details><details v-if="log.details?.missing_records?.length" class="monitor-log-details"><summary>{{ t('ecn.monitor.syncMissing') }}</summary><div class="monitor-log-data">{{ monitorRecordNumbers(log.details.missing_records) }}</div></details><details v-if="log.details?.extra_records?.length" class="monitor-log-details"><summary>{{ t('ecn.monitor.syncExtra') }}</summary><div class="monitor-log-data">{{ monitorRecordNumbers(log.details.extra_records) }}</div></details><details v-if="log.details?.changed_records?.length" class="monitor-log-details"><summary>{{ t('ecn.monitor.syncChanged') }}</summary><div class="monitor-log-data">{{ monitorRecordNumbers(log.details.changed_records) }}</div></details></article></div></details>
             <div v-if="!result.categories.length" class="monitor-ok"><CircleCheck :size="17" />{{ t('ecn.monitor.noAlerts') }}</div>
-            <details v-for="group in monitorAlertGroups(result)" :key="group.category" class="monitor-alert-group" :class="{ 'is-safe': group.count === 0, 'is-alert': group.count > 0 }">
+            <details v-for="(group, index) in monitorAlertGroups(result)" :key="group.category" class="monitor-alert-group" :class="{ 'is-safe': group.count === 0, 'is-alert': group.count !== 0 }">
               <summary>
                 <CircleCheck v-if="group.count === 0" :size="17" /><X v-else :size="17" />
-                <span>{{ monitorCategoryLabels[group.category] ? t(monitorCategoryLabels[group.category]) : group.category }}</span>
+                <span>{{ index + 1 }}. {{ monitorCategoryLabels[group.category] ? t(monitorCategoryLabels[group.category]) : group.category }}</span>
                 <el-tooltip v-if="monitorCategoryLabels[group.category]"
                   :content="t(`ecn.monitor.help.${group.category}`)" :trigger="['hover', 'focus']"
                   placement="top" :popper-style="{ maxWidth: 'min(320px, 80vw)', lineHeight: '1.6' }">
                   <button type="button" class="monitor-help" :aria-label="t(monitorCategoryLabels[group.category])" @click.stop.prevent>?</button>
                 </el-tooltip>
-                <b>{{ group.count }}</b>
+                <b>{{ group.count ?? t('ecn.monitor.pendingCheck') }}</b>
               </summary>
               <template v-if="group.category === 'count' && group.details.length">
                 <div class="count-comparison">
@@ -243,7 +289,7 @@
           <label><span>{{ t('ecn.create.afterChange') }}</span><input v-model.trim="createForm.after_change" maxlength="500" :placeholder="t('ecn.create.afterChangePlaceholder')" autocomplete="off" /></label>
           <label><span>{{ t('ecn.create.changeDate') }}</span><input v-model="createForm.change_date" :required="!editRecord" type="date" /></label>
           <label><span>{{ t('ecn.create.changedBy') }}</span><input v-model.trim="createForm.changed_by" :required="!editRecord" list="ecn-changed-by-options" maxlength="120" :placeholder="t('ecn.create.changedByPlaceholder')" autocomplete="off" /></label>
-          <datalist id="ecn-changed-by-options"><option v-for="person in changedByOptions" :key="person" :value="person" /></datalist>
+          <datalist id="ecn-changed-by-options"><option v-for="person in changedByOptions" :key="person" :value="person" :label="submitterEmails[person]" /></datalist>
           <details class="create-options"><summary>{{ t('ecn.create.changeCategory') }}</summary><div class="option-group" role="radiogroup" :aria-label="t('ecn.create.changeCategory')"><label v-for="option in changeCategoryOptions" :key="option"><input v-model="createForm.change_category" type="radio" name="ecn-change-category" :value="option" /><span>{{ t(`ecn.create.categories.${option}`) }}</span></label></div><button v-if="createForm.change_category" class="clear-selection" type="button" @click="createForm.change_category = null">{{ t('ecn.create.clearSelection') }}</button></details>
           <details class="create-options"><summary>{{ t('ecn.create.affectedDocument') }}</summary><div class="option-group" role="radiogroup" :aria-label="t('ecn.create.affectedDocument')"><label v-for="option in affectedDocumentOptions" :key="option"><input v-model="createForm.affected_document" type="radio" name="ecn-affected-document" :value="option" /><span>{{ t(`ecn.create.affectedDocuments.${option}`) }}</span></label></div><button v-if="createForm.affected_document" class="clear-selection" type="button" @click="createForm.affected_document = null">{{ t('ecn.create.clearSelection') }}</button></details>
           <details v-if="editRecord" class="create-options"><summary>{{ t('ecn.edit.additionalFields') }}</summary><label v-for="field in additionalEditFields" :key="field" :for="`ecn-edit-${field}`"><span>{{ t(`ecn.edit.fields.${field}`) }}</span><input :id="`ecn-edit-${field}`" v-model.trim="editForm[field]" :maxlength="field === 'approved_by' || field === 'duro_number' ? 120 : 500" /></label></details>
@@ -263,10 +309,14 @@
     <Teleport to="body">
       <div v-if="menuRecord" ref="menuPanel" class="record-menu-panel" :style="menuStyle" role="menu" @mouseenter="cancelMenuClose" @mouseleave="scheduleMenuClose">
         <a v-if="menuRecord.record_url" :href="menuRecord.record_url" target="_blank" rel="noopener noreferrer" role="menuitem" @click="closeMenu">{{ t('ecn.table.open') }}</a>
+        <button type="button" role="menuitem" :disabled="syncing || !!refreshingApproval" @click="refreshApproval(menuRecord)">{{ t('ecn.refreshApproval') }}</button>
+        <button type="button" role="menuitem" @click="mailRecord = menuRecord; closeMenu()">{{ t('ecn.mail.action') }}</button>
         <button type="button" role="menuitem" @click="openEditDialog(menuRecord); closeMenu()">{{ t('ecn.table.edit') }}</button>
         <button type="button" role="menuitem" class="danger-action" :disabled="!isLatest(menuRecord)" :title="!isLatest(menuRecord) ? t('ecn.table.lastOnly') : ''" @click="openDeleteDialog(menuRecord); closeMenu()">{{ t('ecn.table.delete') }}</button>
       </div>
     </Teleport>
+
+    <EcnMailDialog v-if="mailRecord" :record="mailRecord" @close="mailRecord = null" />
 
     <div v-if="deleteRecord" class="dialog-backdrop" @mousedown.self="closeDeleteDialog">
       <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="ecn-delete-title">
@@ -277,6 +327,27 @@
         <div class="dialog-actions"><button class="secondary-button" type="button" :disabled="saving" @click="closeDeleteDialog">{{ t('common.actions.cancel') }}</button><button class="primary-button danger-button" type="button" :disabled="saving" @click="deleteEcn">{{ t('ecn.table.delete') }}</button></div>
       </section>
     </div>
+
+    <el-dialog v-model="reportOpen" :title="t('ecn.monitor.report.title')" width="min(1080px, 96vw)" top="3vh" destroy-on-close @close="clearReport">
+      <div class="report-tools">
+        <label class="status-filter">
+          {{ t('ecn.monitor.report.filter') }}
+          <select v-model="reportSubmitter" @change="loadReport">
+            <option value="">{{ t('ecn.monitor.report.all') }}</option>
+            <option v-for="(count, name) in reportSubmitters" :key="name" :value="name">{{ name }} ({{ count }})</option>
+          </select>
+        </label>
+        <a v-if="reportUrl" class="primary-button" :href="reportUrl" :download="reportFilename">
+          <Download :size="16" aria-hidden="true" />{{ t('ecn.monitor.report.download') }}
+        </a>
+      </div>
+      <div v-if="reportFailed" class="state-box" role="alert">
+        {{ t('ecn.monitor.report.failed') }}
+        <button type="button" @click="loadReport">{{ t('common.actions.retry') }}</button>
+      </div>
+      <iframe v-else-if="reportUrl" class="report-frame" :title="t('ecn.monitor.report.title')" :src="reportUrl"></iframe>
+      <div v-else class="state-box" role="status">{{ t('ecn.monitor.report.loading') }}</div>
+    </el-dialog>
 
     <div v-if="monitorSettingsOpen" class="dialog-backdrop" @mousedown.self="monitorSettingsOpen = false">
       <section class="dialog monitor-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="ecn-monitor-settings-title">
@@ -302,9 +373,10 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { ArrowDown, ArrowRight, ArrowUp, CircleCheck, Columns3, Ellipsis, ExternalLink, FileSpreadsheet, Plus, RefreshCw, Search, TriangleAlert, X } from '@lucide/vue'
+import { ArrowDown, ArrowRight, ArrowUp, CircleCheck, Columns3, Download, Ellipsis, ExternalLink, FileSpreadsheet, FileText, Plus, RefreshCw, Search, TriangleAlert, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { ecnApi } from '@/scripts/api'
+import EcnMailDialog from './EcnMailDialog.vue'
 import type { EcnCreatePayload, EcnCreateResponse, EcnMonitorSettings, EcnRecord, EcnRiskScanLog, EcnRiskScanResult, EcnSyncCheckResponse, EcnUpdatePayload } from '@/scripts/types'
 
 const { t } = useI18n()
@@ -312,6 +384,7 @@ const activeTable = ref<'eng' | 'ipqc'>('eng')
 const activeView = ref<'records' | 'monitor'>('monitor')
 const ipqcColumns = [
   { key: 'ecn_number', label: 'ecn.ipqc.columns.number', width: 120 },
+  { key: 'approval_status', label: 'ecn.recordStatus', width: 202 },
   { key: 'product_name', label: 'ecn.ipqc.columns.product', width: 150 },
   { key: 'issuer', label: 'ecn.ipqc.columns.issuer', width: 120 },
   { key: 'change_date', label: 'ecn.ipqc.columns.date', width: 110 },
@@ -322,7 +395,7 @@ const ipqcColumns = [
   { key: 'after_change', label: 'ecn.ipqc.columns.after', width: 260, optional: true },
   { key: 'actual_date', label: 'ecn.ipqc.columns.actualDate', width: 110, optional: true },
   { key: 'verify_date', label: 'ecn.ipqc.columns.verifyDate', width: 110, optional: true },
-  { key: 'status', label: 'ecn.ipqc.columns.status', width: 100 },
+  { key: 'status', label: 'ecn.ipqc.columns.status', width: 116 },
   { key: 'notes', label: 'ecn.ipqc.columns.notes', width: 180, optional: true },
 ]
 const actionColumnWidth = 70
@@ -357,11 +430,20 @@ const pageSize = 50
 const searchDraft = ref('')
 const activeSearch = ref('')
 const statusFilter = ref('')
+const recordFilters = ref<string[]>([])
+const selectedApprovals = computed(() => recordFilters.value.filter(value => !value.startsWith('ipqc:')))
+const selectedRegistration = computed(() => {
+  const registered = recordFilters.value.includes('ipqc:yes')
+  const unregistered = recordFilters.value.includes('ipqc:no')
+  return registered === unregistered ? undefined : registered
+})
+const approvalOptions = ref<string[]>([])
 const statusOptions = ref<string[]>([])
 const sortOrder = ref<'asc' | 'desc'>('desc')
 const sourceUrl = ref('https://docs.google.com/spreadsheets/d/1dIRCFaHSGF_15vgGRQMUHLtOZxzcOQFxoTqtlG70RM4/edit?gid=1267645756#gid=1267645756')
 const loading = ref(false)
 const syncing = ref(false)
+const refreshingApproval = ref('')
 let viewId = 0
 let listRequestId = 0
 const loadError = ref('')
@@ -378,6 +460,7 @@ const changeCategoryOptions = ['software', 'material', 'drawing', 'process', 'ot
 const affectedDocumentOptions = ['drawing', 'bom', 'sop', 'sip', 'other'] as const
 const nextEcnNumber = ref('')
 const changedByOptions = ref<string[]>([])
+const submitterEmails = ref<Record<string, string>>({})
 const editRecord = ref<EcnRecord | null>(null)
 const editingLoading = ref(false)
 const deleteRecord = ref<EcnRecord | null>(null)
@@ -386,6 +469,7 @@ const deleteProgress = ref('')
 let deleteProgressTimer: ReturnType<typeof setInterval> | null = null
 const actionError = ref('')
 const menuRecord = ref<EcnRecord | null>(null)
+const mailRecord = ref<EcnRecord | null>(null)
 const menuPanel = ref<HTMLElement | null>(null)
 const menuStyle = reactive({ top: '0px', left: '0px' })
 let menuTrigger: HTMLElement | null = null
@@ -394,6 +478,47 @@ const additionalEditFields = ['before_change', 'after_change', 'approved_by', 'd
 const editForm = reactive<Pick<EcnUpdatePayload, typeof additionalEditFields[number]>>({ before_change: '', after_change: '', approved_by: '', duro_number: '' })
 
 const monitorResults = ref<EcnRiskScanResult[]>([])
+const monitorSummary = ref<{scan_count: number; total_alerts: number; pending_alerts: number; last_scanned_at: string | null} | null>(null)
+const reportOpen = ref(false)
+const reportScan = ref<EcnRiskScanResult | null>(null)
+const reportSubmitters = ref<Record<string, number>>({})
+const reportSubmitter = ref('')
+const reportUrl = ref('')
+const reportFailed = ref(false)
+const reportFilename = computed(() =>
+  `ECN-${reportScan.value?.scan_date}-${reportScan.value?.id.slice(0, 8)}${reportSubmitter.value ? '-' + reportSubmitter.value : ''}.pdf`)
+let reportRequest = 0
+
+function clearReport(): void {
+  reportRequest++
+  if (reportUrl.value) URL.revokeObjectURL(reportUrl.value)
+  reportUrl.value = ''
+  reportFailed.value = false
+}
+function openReport(result: EcnRiskScanResult): void {
+  reportScan.value = result
+  reportSubmitter.value = ''
+  reportSubmitters.value = {}
+  reportOpen.value = true
+  void loadReport()
+}
+async function loadReport(): Promise<void> {
+  const scan = reportScan.value
+  if (!scan) return
+  clearReport()
+  const request = reportRequest
+  try {
+    const [owners, pdf] = await Promise.all([
+      Object.keys(reportSubmitters.value).length ? null : ecnApi.getReportSubmitters(scan.id),
+      ecnApi.getScanReport(scan.id, reportSubmitter.value || undefined),
+    ])
+    if (request !== reportRequest) return
+    if (owners) reportSubmitters.value = owners.data
+    reportUrl.value = URL.createObjectURL(pdf.data)
+  } catch {
+    if (request === reportRequest) reportFailed.value = true
+  }
+}
 const monitorLoading = ref(false)
 const monitorRunning = ref(false)
 const monitorError = ref('')
@@ -476,7 +601,7 @@ function toggleMenu(record: EcnRecord, event: MouseEvent): void {
   menuTrigger = event.currentTarget as HTMLElement
   const rect = menuTrigger.getBoundingClientRect()
   const panelWidth = 150
-  const panelHeight = 128
+  const panelHeight = 210
   menuStyle.left = `${Math.max(8, Math.min(rect.right - panelWidth, window.innerWidth - panelWidth - 8))}px`
   menuStyle.top = `${rect.bottom + panelHeight + 8 <= window.innerHeight ? rect.bottom + 4 : Math.max(8, rect.top - panelHeight - 4)}px`
   menuRecord.value = record
@@ -560,9 +685,17 @@ async function loadRecords(): Promise<void> {
   const requestId = ++listRequestId
   closeMenu(); loading.value = true; loadError.value = ''
   try {
-    const response = await ecnApi.list({ table: activeTable.value, search: activeSearch.value || undefined, status: activeTable.value === 'ipqc' ? (statusFilter.value || undefined) : undefined, page: page.value, page_size: pageSize, sort_order: sortOrder.value })
+    const response = await ecnApi.list({
+      table: activeTable.value, search: activeSearch.value || undefined,
+      status: activeTable.value === 'ipqc' ? (statusFilter.value || undefined) : undefined,
+      approval_status: selectedApprovals.value.length ? selectedApprovals.value : undefined,
+      ipqc_registered: selectedRegistration.value,
+      page: page.value, page_size: pageSize, sort_order: sortOrder.value,
+    })
     if (requestId !== listRequestId) return
+    approvalOptions.value = [...new Set([...(response.data.approval_status_options || []), ...selectedApprovals.value])]
     records.value = response.data.records; total.value = response.data.total; sourceUrl.value = response.data.source_url; nextEcnNumber.value = response.data.next_ecn_number; changedByOptions.value = response.data.changed_by_options; statusOptions.value = response.data.status_options || []
+    submitterEmails.value = response.data.submitter_emails || {}
     if (response.data.bootstrapped) notice.value = { type: 'success', message: t('ecn.bootstrapComplete') }
   } catch (error) {
     if (requestId === listRequestId) loadError.value = errorMessage(error)
@@ -575,6 +708,7 @@ function resetRequests(): void {
   listRequestId++
   loading.value = false
   syncing.value = false
+  refreshingApproval.value = ''
   syncStatus.value = null
   notice.value = null
   closeMenu()
@@ -592,6 +726,7 @@ function switchTable(table: 'eng' | 'ipqc'): void {
   if (activeTable.value !== table) {
     activeTable.value = table
     page.value = 1; pageInput.value = '1'; searchDraft.value = ''; activeSearch.value = ''; statusFilter.value = ''; statusOptions.value = []
+    recordFilters.value = []; approvalOptions.value = []
     nextEcnNumber.value = ''
   }
   activeView.value = 'records'
@@ -610,18 +745,57 @@ function jumpToPage(): void {
   changePage(requestedPage)
 }
 function toggleSortOrder(): void { sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'; page.value = 1; void loadRecords() }
+function approvalLabel(record: EcnRecord): string {
+  return refreshingApproval.value === record.id ? '…' : record.approval_status || '—'
+}
+async function refreshApproval(record: EcnRecord): Promise<void> {
+  if (refreshingApproval.value || syncing.value) return
+  const currentView = viewId
+  refreshingApproval.value = record.id
+  closeMenu()
+  let approval
+  try {
+    const response = await ecnApi.refreshApproval(record.id)
+    approval = response.data
+  } catch {
+    approval = { approval_status: 'Error', approval_status_key: 'ERROR', ipqc_registered: record.ipqc_registered }
+  }
+  if (currentView !== viewId) return
+  refreshingApproval.value = ''
+  for (const row of records.value) {
+    if (row.id === record.id || (record.ecn_number && row.ecn_number === record.ecn_number)) {
+      row.approval_status = approval.approval_status
+      row.approval_status_key = approval.approval_status_key
+      row.ipqc_registered = approval.ipqc_registered
+    }
+  }
+  const status = approval.approval_status
+  if (!approvalOptions.value.includes(status)) approvalOptions.value.push(status)
+  if ((selectedApprovals.value.length && !selectedApprovals.value.includes(status)) ||
+      (selectedRegistration.value !== undefined && selectedRegistration.value !== approval.ipqc_registered)) {
+    await loadRecords()
+  }
+}
 async function refreshRecords(): Promise<void> {
-  if (syncing.value || loading.value) return
+  if (syncing.value || loading.value || refreshingApproval.value) return
   const currentView = viewId
   syncing.value = true
   syncStatus.value = null
   notice.value = null
   closeMenu()
   try {
-    const response = await ecnApi.sync(activeTable.value)
+    const [sheet, approvals] = await Promise.allSettled([ecnApi.sync(activeTable.value), ecnApi.refreshApprovals()])
     if (currentView !== viewId) return
     await loadRecords()
-    if (currentView === viewId && !loadError.value) syncStatus.value = response.data
+    if (currentView !== viewId) return
+    if (approvals.status === 'rejected' || approvals.value.data.failed) {
+      for (const row of records.value) {
+        row.approval_status = 'Error'
+        row.approval_status_key = 'ERROR'
+      }
+    }
+    if (sheet.status === 'rejected') throw sheet.reason
+    if (!loadError.value) syncStatus.value = sheet.value.data
   } catch (error) {
     if (currentView !== viewId) return
     notice.value = { type: 'error', message: t('ecn.syncUnavailable', { error: errorMessage(error) }) }
@@ -683,16 +857,15 @@ function monitorChecklist(result: EcnRiskScanResult): Array<{ key: string; label
     }
   })
 }
-function monitorAlertGroups(result: EcnRiskScanResult): Array<{ category: string; count: number; details: Record<string, any>[] }> {
+function monitorAlertGroups(result: EcnRiskScanResult) {
   const source = new Map(result.categories.map(group => [group.category, group]))
   const syncLogs = monitorLogs(result).filter(log => log.step === 'sync' && (log.status === 'warning' || log.status === 'error'))
-  const syncCount = result.sync_records.reduce((total, item) => total + Number(item.missing || 0) + Number(item.extra || 0) + Number(item.changed || 0), 0)
-  const groups = Object.keys(monitorCategoryLabels).map(category => {
+  const groups: Array<{ category: string; count: number | null; details: Record<string, any>[] }> = Object.keys(monitorCategoryLabels).filter(category => result.selected_items.includes(category)).map(category => {
     if (category === 'sync') {
-      return { category, count: syncCount || (syncLogs.length ? 1 : 0), details: syncLogs.map(log => ({ message: log.message })) }
+      return { category, count: syncLogs.some(log => log.status === 'error') ? null : 0, details: syncLogs.map(log => ({ message: log.message })) }
     }
     const group = source.get(category)
-    return { category, count: group?.count || 0, details: group?.details || [] }
+    return { category, count: group && !group.count ? null : group?.count ?? 0, details: group?.details || [] }
   })
   for (const group of result.categories) {
     if (!monitorCategoryLabels[group.category]) groups.push(group)
@@ -721,7 +894,8 @@ async function loadMonitor(): Promise<void> {
   monitorLoading.value = true
   monitorError.value = ''
   try {
-    const [results, settings] = await Promise.all([ecnApi.getMonitorResults(), ecnApi.getMonitorSettings()])
+    const [results, settings, summary] = await Promise.all([ecnApi.getMonitorResults(), ecnApi.getMonitorSettings(), ecnApi.getMonitorSummary()])
+    monitorSummary.value = summary.data
     monitorResults.value = results.data
     Object.assign(monitorSettings, settings.data)
     if (!monitorSettings.scan_items.length) monitorSettings.scan_items = monitorScanItems.map(item => item.key)
@@ -736,6 +910,7 @@ async function runMonitorScan(): Promise<void> {
     const result = (await ecnApi.runMonitorScan(monitorSettings.scan_items)).data
     monitorResults.value = [result, ...monitorResults.value]
     monitorOpen[result.id] = false
+    monitorSummary.value = (await ecnApi.getMonitorSummary()).data
   } catch (error) { monitorError.value = errorMessage(error) } finally { monitorRunning.value = false }
 }
 async function saveMonitorSettings(): Promise<void> {
@@ -754,6 +929,7 @@ onMounted(() => {
   void loadMonitor()
 })
 onBeforeUnmount(() => {
+  clearReport()
   viewId++
   listRequestId++
   if (createProgressTimer) clearInterval(createProgressTimer)
@@ -769,6 +945,13 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.monitor-dashboard { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 20px; background: #f8fafb; }
+.monitor-dashboard > div { padding: 18px; border: 1px solid #dce3e9; border-radius: 10px; background: #fff; }
+.monitor-dashboard span, .monitor-dashboard small { display: block; color: #687887; font-size: 13px; }
+.monitor-dashboard strong { display: block; margin: 8px 0; color: #183346; font-size: 30px; font-variant-numeric: tabular-nums; }
+.monitor-dashboard .pending-count { color: #b87400; }
+@media (max-width: 640px) { .monitor-dashboard { grid-template-columns: 1fr; gap: 10px; padding: 12px; } }
+
 .record-menu-trigger{display:grid;width:34px;height:34px;place-items:center;cursor:pointer;border:1px solid #ced7de;border-radius:7px;background:#fff;color:#405365}.record-menu-trigger svg{transform:rotate(90deg)}.record-menu-panel{position:fixed;z-index:900;display:flex;width:150px;flex-direction:column;padding:5px;border:1px solid #dce3e9;border-radius:9px;background:#fff;box-shadow:0 10px 24px rgba(25,39,52,.15)}.record-menu-panel a,.record-menu-panel button{display:block;width:100%;padding:9px 10px;border:0;border-radius:6px;background:transparent;color:#344454;text-align:left;text-decoration:none;cursor:pointer}.record-menu-panel a:hover,.record-menu-panel button:hover{background:#f1f5f8}.record-menu-panel .danger-action{color:#b42318}.record-menu-panel button:disabled{color:#9aa5af;cursor:not-allowed}.create-options{margin-top:18px;border:1px solid #dce3e9;border-radius:9px;padding:10px 12px}.create-options summary{cursor:pointer;color:#334453;font-size:13px;font-weight:800}.option-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.dialog .option-group label{display:flex;align-items:center;gap:8px;margin:0;padding:8px;border:1px solid #e4e9ed;border-radius:7px;cursor:pointer}.dialog .option-group input{width:16px;height:16px;flex:none;margin:0}.dialog .option-group label>span{display:inline;margin:0;font-weight:500}.clear-selection{margin-top:10px;padding:5px 0;border:0;background:transparent;color:#52606d;cursor:pointer}.create-dialog{box-sizing:border-box;max-height:min(800px,calc(100dvh - 40px));overflow-y:auto;overscroll-behavior:contain}.edit-dialog{max-height:min(86vh,850px);overflow-y:auto}.danger-button{border-color:#b42318;background:#b42318}
 .ecn-page{min-height:100%;padding:32px 42px 56px;color:#1f2933;background:#f4f6f8}.ecn-shell{width:min(1540px,100%);margin:0 auto}.back-link{display:inline-flex;align-items:center;gap:7px;margin-bottom:24px;color:#52606d;font-size:14px;text-decoration:none}.back-link:hover{color:#111827}.page-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:28px;margin-bottom:24px}.eyebrow{margin:0 0 7px;color:#52606d;font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}h1{margin:0;color:#111827;font-size:clamp(30px,4vw,44px);letter-spacing:-.04em}.introduction{max-width:720px;margin:10px 0 0;color:#66788a;line-height:1.6}.heading-actions,.dialog-actions,.result-links{display:flex;align-items:center;gap:10px}button,a{font:inherit}.primary-button,.secondary-button{display:inline-flex;min-height:40px;align-items:center;justify-content:center;gap:8px;padding:0 15px;border-radius:9px;font-weight:700;text-decoration:none;cursor:pointer}.primary-button{border:1px solid #111827;color:#fff;background:#111827}.secondary-button{border:1px solid #cbd5df;color:#344454;background:#fff}button:disabled{cursor:not-allowed;opacity:.55}.summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:18px}.summary-card{display:flex;align-items:center;gap:13px;min-height:86px;padding:18px 20px;border:1px solid #dce3e9;border-radius:12px;background:#fff}.summary-card>svg{color:#647586}.summary-card div{display:flex;flex-direction:column;gap:3px}.summary-card strong{color:#17212b;font-size:21px}.summary-card span{color:#738190;font-size:13px}.summary-card.is-success{border-color:#a8d9bf;background:#f2fbf6}.summary-card.is-success>svg{color:#16834d}.summary-card.is-warning{border-color:#f0cc83;background:#fffaf0}.summary-card.is-warning>svg{color:#b87400}.notice{margin:0 0 16px;padding:11px 14px;border-radius:9px;font-size:14px}.notice.is-success{color:#12633b;background:#eaf8f0}.notice.is-error{color:#a02323;background:#fff0f0}.notice.is-info{color:#315a77;background:#edf6fb}.sync-panel{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:18px;padding:15px 18px;border:1px solid #efc66e;border-radius:11px;background:#fffbef}.sync-panel.is-synced{border-color:#9dd5b7;background:#f0faf5}.sync-panel p{margin:4px 0 0;color:#66788a;font-size:13px}.difference-counts{display:flex;gap:8px;flex-wrap:wrap}.difference-counts span{padding:5px 9px;border-radius:999px;color:#855400;background:#fff1c9;font-size:12px;font-weight:700}.records-card{overflow:hidden;border:1px solid #dce3e9;border-radius:13px;background:#fff;box-shadow:0 10px 30px rgba(25,39,52,.04)}.records-toolbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:20px 22px;border-bottom:1px solid #e6ebef}.records-toolbar h2{margin:0;font-size:20px}.records-toolbar p{margin:5px 0 0;color:#788694;font-size:13px}.search-form{display:flex;align-items:center;width:min(420px,100%);padding-left:12px;border:1px solid #ccd6de;border-radius:9px;background:#fff}.search-form svg{color:#7b8996}.search-form input{min-width:0;flex:1;height:39px;padding:0 10px;border:0;outline:0}.search-form button{align-self:stretch;padding:0 14px;border:0;border-left:1px solid #d8e0e6;color:#33475b;background:#f7f9fa;cursor:pointer}.table-scroll{max-width:100%;max-height:min(70vh,760px);overflow:auto;overscroll-behavior:contain}table{width:max-content;min-width:100%;border-collapse:collapse}th{position:sticky;top:0;z-index:1;padding:11px 14px;color:#62717f;background:#f7f9fa;font-size:12px;font-weight:800;text-align:left;text-transform:uppercase;white-space:nowrap}td{padding:14px;border-top:1px solid #edf0f3;color:#354556;font-size:13px;vertical-align:middle;white-space:normal;overflow-wrap:anywhere;word-break:break-word}tbody tr:hover{background:#fafcfd}.record-identity{min-width:230px}.record-identity strong,.record-identity span,td .subtext{display:block}.record-identity strong{color:#14212d;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.record-identity span{margin-top:4px;color:#687887}.record-identity small{display:inline-block;margin-top:6px;padding:2px 6px;border-radius:5px;color:#305f83;background:#eaf4fb}.wide-cell{min-width:210px;white-space:normal}.revision{display:inline-block;max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}td .subtext{margin-top:4px;color:#7b8996}.open-record{display:inline-flex;width:34px;height:34px;align-items:center;justify-content:center;border-radius:8px;color:#2d647f;background:#edf6fa}.state-box{display:flex;min-height:260px;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#748391}.state-box.is-error{color:#a23838}.state-box button{padding:7px 12px;border:1px solid currentColor;border-radius:7px;color:inherit;background:transparent;cursor:pointer}.pagination{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 20px;border-top:1px solid #e6ebef;color:#687887;font-size:13px}.pagination>div{display:flex;align-items:center;gap:12px}.pagination button{padding:6px 10px;border:1px solid #ced7de;border-radius:7px;color:#405365;background:#fff;cursor:pointer}.page-jump{display:flex;align-items:center;gap:6px;margin-left:4px}.page-jump input{box-sizing:border-box;width:64px;height:31px;padding:0 7px;border:1px solid #ced7de;border-radius:7px;color:#405365;background:#fff}.dialog-backdrop{position:fixed;z-index:1000;inset:0;display:grid;place-items:center;padding:20px;background:rgba(15,23,31,.48);backdrop-filter:blur(3px)}.dialog{position:relative;width:min(520px,100%);padding:28px;border-radius:16px;background:#fff;box-shadow:0 24px 70px rgba(0,0,0,.24)}.dialog h2{margin:0;color:#15212c;font-size:25px}.dialog-description,.dialog>p{margin:9px 0 22px;color:#6b7b89;line-height:1.55}.dialog-close{position:absolute;top:17px;right:17px;display:grid;width:34px;height:34px;place-items:center;border:0;border-radius:8px;color:#677785;background:#f1f4f6;cursor:pointer}.dialog label{display:block;margin-top:18px}.dialog label>span{display:block;margin-bottom:7px;color:#334453;font-size:13px;font-weight:800}.dialog input{box-sizing:border-box;width:100%;height:44px;padding:0 12px;border:1px solid #cbd6df;border-radius:9px;outline:none}.dialog input:focus{border-color:#527b96;box-shadow:0 0 0 3px rgba(82,123,150,.12)}.dialog label small{display:block;margin-top:6px;color:#8995a0}.dialog-actions{justify-content:flex-end;margin-top:24px}.form-error{margin:16px 0 0;padding:10px 12px;border-radius:8px;color:#a32d2d;background:#fff0f0}.success-icon{display:grid;width:54px;height:54px;place-items:center;margin-bottom:16px;border-radius:50%;color:#13824a;background:#e7f7ee}.result-links{margin:20px 0}.result-links a{display:inline-flex;align-items:center;gap:5px;color:#285f7b}.full-width{width:100%}.spinning{animation:spin .8s linear infinite}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:980px){.page-heading,.records-toolbar{align-items:stretch;flex-direction:column}.heading-actions{flex-wrap:wrap}.summary-grid{grid-template-columns:1fr}.search-form{width:100%}.pagination>div{flex-wrap:wrap}}@media(max-width:640px){.ecn-page{padding:22px 16px 40px}.heading-actions>*{flex:1 1 100%}.pagination{align-items:flex-start;flex-direction:column}.dialog{padding:24px 20px}.result-links{align-items:flex-start;flex-direction:column}}
 .sort-button{display:inline-flex;align-items:center;gap:6px;padding:0;border:0;color:inherit;background:transparent;font:inherit;text-transform:inherit;cursor:pointer}.sort-button:hover{color:#182b3b}
@@ -806,7 +989,16 @@ table:not(.ipqc-table) th:nth-child(3), table:not(.ipqc-table) td:nth-child(3) {
 table:not(.ipqc-table) th:nth-child(4), table:not(.ipqc-table) td:nth-child(4) { width: 260px; }
 table:not(.ipqc-table) th:nth-child(5), table:not(.ipqc-table) td:nth-child(5) { width: 120px; }
 table:not(.ipqc-table) th:nth-child(6), table:not(.ipqc-table) td:nth-child(6) { width: 140px; }
-table:not(.ipqc-table) th:nth-child(7), table:not(.ipqc-table) td:nth-child(7) { width: 80px; }
+table:not(.ipqc-table) th:nth-child(7), table:not(.ipqc-table) td:nth-child(7) { width: 202px; }
+table:not(.ipqc-table) th:nth-child(8), table:not(.ipqc-table) td:nth-child(8) { width: 80px; }
+.approval-status { display: inline-block; padding: 3px 8px; border-radius: 5px; font-weight: 600; background: #fff5cf; color: #795400; }
+.record-statuses { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.record-statuses .approval-status { white-space: nowrap; }
+.record-status-select { width: 238px; }
+.approval-status[data-status="REGISTERED"] { color: #245684; background: #eaf3ff; }
+.approval-status[data-status="NOT_CREATED"], .approval-status[data-status="UNREGISTERED"] { color: #526477; background: #eff2f5; }
+.approval-status[data-status="APPROVED"] { color: #216440; background: #e3f6e9; }
+.approval-status[data-status="ERROR"] { color: #ac321c; background: #ffede9; }
 
 .ecn-title-row { display: flex; align-items: center; gap: 12px; }
 .ecn-title-row img { width: 42px; height: 42px; border-radius: 11px; }
@@ -829,4 +1021,14 @@ table:not(.ipqc-table) th:nth-child(7), table:not(.ipqc-table) td:nth-child(7) {
 .count-side p, .count-comparison small { margin: 10px 0 0; color: #617283; font-size: 13px; }
 .count-side ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
 .count-side li { padding: 4px 8px; border: 1px solid #d9e2e8; border-radius: 5px; background: #fff; font: 13px ui-monospace, monospace; }
+.monitor-report-row, .report-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.monitor-report-row { padding-right: 18px; }
+.scan-mail { margin: 0; padding: 0 18px 12px; color: #64748b; font-size: 12px; }
+.scan-mail { display: grid; gap: 5px; overflow-wrap: anywhere; }
+.scan-mail[data-status="sent"] strong { color: #087965; }
+.scan-mail[data-status="failed"] strong, .scan-mail[data-status="unconfigured"] strong { color: #b53936; }
+.monitor-report-row .monitor-day-header { flex: 1 1 340px; min-width: 0; }
+.report-preview { min-height: 34px; margin: 8px 0 8px 16px; font-size: 13px; }
+.report-tools { margin-bottom: 12px; }
+.report-frame { display: block; width: 100%; height: 72vh; border: 0; background: #eef2f5; }
 </style>

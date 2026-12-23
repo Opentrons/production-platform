@@ -117,6 +117,7 @@ export interface RobotInstrumentVersion {
 }
 
 export interface RobotVersionTestEntry {
+  comparison_status?: 'PASS' | 'FAIL' | 'TODO' | 'N/A'
   duro_component_id?: string
   duro_product_id?: string
   duro_parent_id?: string
@@ -134,6 +135,7 @@ export interface RobotVersionTestEntry {
 }
 
 export interface RobotVersionHistoryRecord {
+  alert_count?: number
   _id: string
   barcode: string
   sn: string
@@ -157,6 +159,7 @@ export interface RobotCurrentVersionsResponse {
 }
 
 export interface RobotVersionCaptureResponse {
+  previous_test?: RobotVersionTestEntry | null
   success: boolean
   created: boolean
   storage: 'mongodb' | 'sqlite'
@@ -671,6 +674,9 @@ export const robotApi = {
     api.post<RobotVersionCaptureResponse>('/robots/version-records/barcode', { capture_id, barcode }),
   getVersionHistory: (params?: { page?: number; page_size?: number }) =>
     api.get<RobotVersionHistoryResponse>('/robots/version-history', { params }),
+  recordVersionComparison: (recordId: string, result: {
+    test_key: string; queried_at: string; status: NonNullable<RobotVersionTestEntry['comparison_status']>; previous_failed: boolean
+  }) => api.post<{ alert_count: number }>(`/robots/version-history/${encodeURIComponent(recordId)}/comparison`, result),
   deleteVersionHistoryRecord: (recordId: string) =>
     api.delete<{ success: boolean; id: string }>(`/robots/version-history/${encodeURIComponent(recordId)}`),
   getVersionComparisonRules: () =>
@@ -1312,8 +1318,14 @@ export const informationApi = {
 }
 
 export const ecnApi = {
-  list: (params: { table?: 'eng' | 'ipqc'; search?: string; status?: string; page?: number; page_size?: number; sort_order?: 'asc' | 'desc' } = {}) =>
-    api.get<EcnRecordsResponse>('/information/ecn', { params, timeout: 90000 }),
+  getMonitorSummary: () => api.get<{scan_count: number; total_alerts: number; pending_alerts: number; last_scanned_at: string | null}>('/information/ecn/monitor/summary'),
+  getMailDraft: (id: string, link?: string) => api.get<{sender: string; to: string[]; cc: string[]; subject: string; image: string; range: string}>(`/information/ecn/${encodeURIComponent(id)}/mail/draft`, {params: {link}, timeout: 90000}),
+  sendMail: (id: string, payload: {to: string[]; cc: string[]; subject: string; body: string; link: string; request_id: string}) => api.post(`/information/ecn/${encodeURIComponent(id)}/mail/send`, payload, {timeout: 120000}),
+  refreshApprovals: () => api.post<{ failed: boolean }>('/information/ecn/approvals/refresh', null, { timeout: 25000 }),
+  refreshApproval: (id: string) =>
+    api.post<Pick<EcnRecord, 'approval_status' | 'approval_status_key' | 'ipqc_registered'>>(`/information/ecn/${encodeURIComponent(id)}/approval/refresh`, null, { timeout: 25000 }),
+  list: (params: { table?: 'eng' | 'ipqc'; search?: string; status?: string; approval_status?: string[]; ipqc_registered?: boolean; page?: number; page_size?: number; sort_order?: 'asc' | 'desc' } = {}) =>
+    api.get<EcnRecordsResponse>('/information/ecn', { params, paramsSerializer: { indexes: null }, timeout: 90000 }),
   checkSync: (table: 'eng' | 'ipqc' = 'eng') =>
     api.post<EcnSyncCheckResponse>('/information/ecn/check-sync', {}, { params: { table }, timeout: 60000 }),
   sync: (table: 'eng' | 'ipqc' = 'eng') =>
@@ -1329,6 +1341,12 @@ export const ecnApi = {
   getMonitorSettings: () => api.get<EcnMonitorSettings>('/information/ecn/monitor/settings'),
   saveMonitorSettings: (payload: EcnMonitorSettings) => api.put<EcnMonitorSettings>('/information/ecn/monitor/settings', payload),
   getMonitorResults: (limit = 30) => api.get<EcnRiskScanResult[]>('/information/ecn/monitor/results', { params: { limit } }),
+  getReportSubmitters: (id: string) =>
+    api.get<Record<string, number>>(`/information/ecn/monitor/results/${encodeURIComponent(id)}/submitters`),
+  getScanReport: (id: string, submitter?: string) =>
+    api.get<Blob>(`/information/ecn/monitor/results/${encodeURIComponent(id)}/report.pdf`, {
+      params: { submitter }, responseType: 'blob', timeout: 60000,
+    }),
   runMonitorScan: (scan_items?: string[]) => api.post<EcnRiskScanResult>('/information/ecn/monitor/scan', { scan_items }, { timeout: 0 }),
 }
 

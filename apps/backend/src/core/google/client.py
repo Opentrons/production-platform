@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, TypeVar
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlencode
 
 from google.auth.exceptions import TransportError
 from google.auth.credentials import Credentials as GoogleCredentials
@@ -127,6 +127,28 @@ class GoogleDriver:
             )
         )
         return [dict(sheet.get("properties", {})) for sheet in response.get("sheets", [])]
+
+    def export_sheet_range_pdf(self, spreadsheet_id: str, sheet_gid: int, cell_range: str) -> bytes:
+        """Export the original grid, including embedded drawings, without editing the sheet."""
+        params = urlencode({
+            "format": "pdf", "gid": sheet_gid, "range": cell_range, "size": "A3",
+            "portrait": "false", "scale": "4", "sheetnames": "false",
+            "printtitle": "false", "pagenum": "UNDEFINED", "gridlines": "false",
+            "fzr": "false", "top_margin": "0", "bottom_margin": "0",
+            "left_margin": "0", "right_margin": "0",
+        })
+        try:
+            with self._lock:
+                self._ensure_services()
+                response, content = self._drive_service._http.request(
+                    f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/export?{params}",
+                    method="GET",
+                )
+        except Exception as exc:
+            raise GoogleDriverError("ECN 截图导出失败，请稍后重试") from exc
+        if int(response.status) != 200 or not content.startswith(b"%PDF-"):
+            raise GoogleDriverError("无法导出 ECN 截图，请检查单表访问权限")
+        return content
 
     def read_sheet_by_gid(self, spreadsheet_id: str, sheet_gid: int) -> GoogleSheetData:
         metadata = self.get_sheet_metadata(spreadsheet_id)

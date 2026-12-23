@@ -193,6 +193,35 @@
       </section>
 
       <section v-else-if="activeTab === 'test'" class="test-versions-panel" role="tabpanel">
+        <div v-if="testRecords.length || (!testLoading && !testError)" class="version-dashboard"
+          role="group" :aria-label="t('versions.testVersions.dashboard.title')">
+          <div class="version-metric">
+            <div class="metric-title"><el-icon><Box /></el-icon>{{ t('versions.testVersions.dashboard.products') }}</div>
+            <strong>{{ dashboard.total }}</strong>
+            <span>{{ t('versions.testVersions.dashboard.types', { count: dashboard.types }) }}</span>
+          </div>
+          <div class="version-metric is-rate">
+            <div class="metric-title"><el-icon><CircleCheck /></el-icon>{{ t('versions.testVersions.dashboard.rate') }}</div>
+            <strong>{{ dashboard.rate }}</strong>
+            <span>{{ t('versions.testVersions.dashboard.results', { pass: dashboard.pass, fail: dashboard.fail }) }}</span>
+            <div class="metric-track" aria-hidden="true"><div :style="{ width: dashboard.rate === '—' ? '0%' : dashboard.rate }"></div></div>
+          </div>
+          <div class="version-metric is-pending">
+            <div class="metric-title"><el-icon><Clock /></el-icon>{{ t('versions.testVersions.dashboard.pending') }}</div>
+            <strong>{{ dashboard.todo }}</strong>
+            <span>{{ t('versions.testVersions.dashboard.excluded', { count: dashboard.excluded }) }}</span>
+          </div>
+          <div class="version-metric is-alerts">
+            <div class="metric-title">
+              <el-icon><Warning /></el-icon>{{ t('versions.testVersions.dashboard.alerts') }}
+              <el-tooltip :content="t('versions.testVersions.dashboard.alertHint')" placement="top" :popper-style="{ maxWidth: '310px' }">
+                <el-icon tabindex="0" :aria-label="t('versions.testVersions.dashboard.alertHint')"><QuestionFilled /></el-icon>
+              </el-tooltip>
+            </div>
+            <strong>{{ dashboard.alerts }}</strong>
+            <span>{{ t('versions.testVersions.dashboard.affected', { count: dashboard.affected }) }}</span>
+          </div>
+        </div>
         <div class="test-versions-toolbar">
           <div>
             <p class="panel-kicker">TEST CAPTURE</p>
@@ -633,7 +662,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Box, Connection, Delete, Download, Edit, FolderOpened, Loading, Plus, Refresh, Search, Setting, Tickets } from '@element-plus/icons-vue'
+import { Box, CircleCheck, Clock, Connection, Delete, Download, Edit, FolderOpened, Loading, Plus, QuestionFilled, Refresh, Search, Setting, Tickets, Warning } from '@element-plus/icons-vue'
 import AuthUserMenu from '@/components/AuthUserMenu.vue'
 import { useAppLocale } from '@/i18n'
 import {
@@ -726,6 +755,7 @@ interface ComparisonRule {
 }
 
 interface ComparisonDialogRow {
+  entry?: RobotVersionTestEntry
   ruleIndex: number
   componentId?: string
   key: string
@@ -976,6 +1006,38 @@ const filteredBarcodeRows = computed(() => {
     ]
     return haystack.some((value) => String(value || '').toLocaleLowerCase().includes(keyword))
   })
+})
+
+function legacyAlertCount(record: RobotVersionHistoryRecord): number {
+  if (!Object.values(record.tests || {}).some(entry => !entry.comparison_status)) return 0
+  const failed = new Set<RobotVersionTestEntry>()
+  for (const rule of rulesForProduct(record.product_type)) {
+    for (const row of comparisonRowsForRule(record, rule)) {
+      if (row.status === 'FAIL' && row.entry && !row.entry.comparison_status) failed.add(row.entry)
+    }
+  }
+  return failed.size
+}
+
+const dashboard = computed(() => {
+  const rows = filteredBarcodeRows.value
+  const counts = { PASS: 0, FAIL: 0, TODO: 0, 'N/A': 0 }
+  const types = new Set<string>()
+  let alerts = 0
+  let affected = 0
+  for (const row of rows) {
+    types.add(row.product_type)
+    counts[row.compareStatus]++
+    const failures = (row.record.alert_count ?? 0) + legacyAlertCount(row.record)
+    alerts += failures
+    if (failures) affected++
+  }
+  const completed = counts.PASS + counts.FAIL
+  return {
+    total: rows.length, types: types.size, pass: counts.PASS, fail: counts.FAIL,
+    todo: counts.TODO, excluded: counts['N/A'], alerts, affected,
+    rate: completed ? (100 * counts.PASS / completed).toFixed(1) + '%' : '—',
+  }
 })
 
 async function loadDuro(refresh = false): Promise<void> {
@@ -1331,7 +1393,7 @@ async function captureAddVersion(): Promise<void> {
     const summary = `${t('versions.testVersions.versionSaved')} · ${saved.barcode} · ${child.label}`
     const instruction = status === 'FAIL' ? t('versions.testVersions.stopTest')
       : status === 'PASS' ? '' : t('versions.testVersions.comparisonIncomplete')
-    await ElMessageBox.alert(
+    const confirmation = ElMessageBox.alert(
       instruction ? `${instruction}\n${summary}` : summary,
       `${t('versions.testVersions.captureComparison')} · ${status}`,
       {
@@ -1342,10 +1404,31 @@ async function captureAddVersion(): Promise<void> {
         closeOnPressEscape: false,
       },
     )
+    await Promise.all([confirmation, saveComparisonResult(saved, result.test_key, status, result.previous_test)])
   } catch (error: any) {
     addDialogError.value = normalizeError(error) || t('versions.testVersions.readVersionFailed')
   } finally {
     addCaptureLoading.value = false
+  }
+}
+
+async function saveComparisonResult(
+  saved: RobotVersionHistoryRecord, key: string, status: CompareStatus, previous?: RobotVersionTestEntry | null,
+): Promise<void> {
+  const entry = saved.tests[key]
+  if (!entry?.queried_at) return
+  try {
+    const previousFailed = !!previous && legacyAlertCount({ ...saved, tests: { [key]: previous } }) > 0
+    const response = await robotApi.recordVersionComparison(saved._id, {
+      test_key: key, queried_at: entry.queried_at, status, previous_failed: previousFailed,
+    })
+    const current = testRecords.value.find(record => record._id === saved._id)
+    if (current?.tests[key]?.queried_at === entry.queried_at) {
+      current.tests[key].comparison_status = status
+      current.alert_count = response.data.alert_count
+    }
+  } catch {
+    ElMessage.warning(t('versions.testVersions.dashboard.saveFailed'))
   }
 }
 
@@ -1462,9 +1545,8 @@ function firmwareSummary(test: RobotVersionTestEntry, productType: RobotVersionP
   const robot = test.robot || {}
   const fwVersion = robot.fw_version
   if (typeof fwVersion === 'string' && fwVersion.trim()) return displayVersion(fwVersion)
-  const subsystemVersion = test.subsystems?.find(item =>
-    item.firmware_version && item.firmware_version !== 'N/A')?.firmware_version
-  return displayVersion(subsystemVersion)
+  const versions = test.subsystems?.map(item => item.firmware_version?.trim() || '').filter(Boolean) ?? []
+  return displayVersion(versions.find(version => normalizeComparable(version) !== 'n/a') ?? versions[0])
 }
 
 function rulesForProduct(productType: string): ComparisonRule[] {
@@ -1526,12 +1608,14 @@ function comparisonRowsForRule(record: RobotVersionHistoryRecord, rule: Comparis
     let status: CompareStatus = 'TODO'
     if (child?.comparison_enabled === false) {
       status = 'N/A'
-    } else if (entry) {
-      const compared = rule.fields.map((field) => ({
-        field,
-        current: normalizeComparableForField(current[field], field),
-        target: normalizeComparableForField(target[field], field),
-      }))
+    } else if (entry && child) {
+      const compared = rule.fields
+        .filter(field => normalizeComparable(current[field]) !== 'n/a' && !['-', '—'].includes(target[field]))
+        .map(field => ({
+          field,
+          current: normalizeComparableForField(current[field], field),
+          target: normalizeComparableForField(target[field], field),
+        }))
       const hasMissing = compared.some((item) => !item.current || !item.target)
       const hasMismatch = compared.some(({ current, target }) => current && target && current !== target)
       const hasMissingTestHash = compared.some((item) => item.field === 'test_version' && item.target && !item.current)
@@ -1539,6 +1623,7 @@ function comparisonRowsForRule(record: RobotVersionHistoryRecord, rule: Comparis
     }
     return {
       key: `${rule.id}:${index}`,
+      entry,
       ruleIndex: index,
       componentId,
       testName,
