@@ -382,6 +382,9 @@ class RobotInfo(BaseModel):
     max_api_version: str | None = None
     fw_version: str | None = None
     health_fetch_failed: bool = False
+    connection_type: str | None = None
+    ethernet_ip: str | None = None
+    wifi_ip: str | None = None
 
 
 class RobotCommandRequest(BaseModel):

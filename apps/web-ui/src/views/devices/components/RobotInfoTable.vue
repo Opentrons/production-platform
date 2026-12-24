@@ -58,6 +58,14 @@ const tableRows = computed(() => {
   return [
     { label: t('devices.infoTable.ip'), value: formatField(robot.ip) },
     { label: t('devices.infoTable.port'), value: formatField(String(robot.port)) },
+    {
+      label: t('devices.infoTable.connectionType'),
+      value: robot.connection_type === 'ethernet'
+        ? t('devices.infoTable.ethernet')
+        : robot.connection_type === 'wifi'
+          ? t('devices.infoTable.wifi')
+          : formatField(robot.connection_type)
+    },
     { label: t('devices.infoTable.name'), value: formatField(robot.name) },
     { label: t('devices.infoTable.serial'), value: formatField(robot.serial_number) },
     { label: t('devices.infoTable.type'), value: formatField(robot.robot_model ?? robot.robot_type) },

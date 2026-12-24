@@ -60,6 +60,9 @@ export interface RobotInfo {
   max_api_version?: string
   fw_version?: string
   health_fetch_failed?: boolean
+  connection_type?: 'ethernet' | 'wifi' | 'unknown' | string | null
+  ethernet_ip?: string | null
+  wifi_ip?: string | null
 }
 
 export interface RobotCommandRequest {
