@@ -113,7 +113,10 @@
                 {{ formatServiceStatus(robot.service_status) }}
               </span>
             </div>
-            <div class="device-ip">{{ robot.ip }}</div>
+            <div class="device-ip">
+              {{ robot.ip }}
+              <span v-if="connectionLabel(robot)" class="device-connection">{{ connectionLabel(robot) }}</span>
+            </div>
             <div v-if="isServiceAbnormal(robot)" class="service-alert">
               <el-icon class="service-alert-icon"><WarningFilled /></el-icon>
               <span class="service-alert-text">{{ getServiceAlertText(robot) }}</span>
@@ -216,6 +219,7 @@ import { InfoFilled, Loading, MoreFilled, Plus, Search, WarningFilled } from '@e
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import RobotInfoTable from '@/views/devices/components/RobotInfoTable.vue'
 import { useRobotScanStore } from '@/scripts/stores/robotScan'
+import { sortDevicesForList } from '@/scripts/utils/deviceListSort'
 import { useAppLocale } from '@/i18n'
 
 type DeviceMenuCommand = 'info' | 'control'
@@ -246,6 +250,12 @@ const scanError = ref('')
 function displayDeviceName(robot: RobotInfo): string {
   const name = robot.name?.trim()
   return name || t('devices.unnamed')
+}
+
+function connectionLabel(robot: RobotInfo): string {
+  if (robot.connection_type === 'ethernet') return t('devices.infoTable.ethernet')
+  if (robot.connection_type === 'wifi') return t('devices.infoTable.wifi')
+  return ''
 }
 
 function formatCacheTime(value: string): string {
@@ -406,12 +416,17 @@ const scannedDeviceCount = computed(() => scanResult.value?.online_robots.length
 const filteredOnlineRobots = computed(() => {
   const robots = scanResult.value?.online_robots ?? []
   const query = deviceSearchQuery.value.trim().toLocaleLowerCase()
-  if (!query) return robots
-
-  return robots.filter((robot) => {
-    const name = robot.name?.trim().toLocaleLowerCase() ?? ''
-    return robot.ip.toLocaleLowerCase().includes(query) || name.includes(query)
-  })
+  const matched = !query
+    ? robots
+    : robots.filter((robot) => {
+        const name = robot.name?.trim().toLocaleLowerCase() ?? ''
+        const extraIps = [robot.ethernet_ip, robot.wifi_ip]
+          .map((value) => value?.toLocaleLowerCase() ?? '')
+        return robot.ip.toLocaleLowerCase().includes(query)
+          || name.includes(query)
+          || extraIps.some((value) => value.includes(query))
+      })
+  return sortDevicesForList(matched)
 })
 const emptyDeviceDescription = computed(() => (
   deviceSearchQuery.value.trim() ? t('devices.scan.noMatches') : t('devices.scan.noOnline')
@@ -660,6 +675,12 @@ onMounted(async () => {
   color: var(--console-muted);
   font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.device-connection {
+  margin-left: 8px;
+  color: #475569;
+  font-family: inherit;
 }
 
 .service-alert {

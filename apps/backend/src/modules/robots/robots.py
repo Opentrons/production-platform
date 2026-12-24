@@ -7,9 +7,11 @@ import platform
 import re
 import socket
 import subprocess
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from time import monotonic
+from typing import Any
 
 import requests
 
@@ -41,6 +43,231 @@ _robot_scan_memory_cache: dict[str, dict] = {}
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _natural_sort_key(value: str) -> list:
+    return [int(part) if part.isdigit() else part.casefold() for part in re.split(r"(\d+)", value)]
+
+
+def sort_online_robots(robots: list[dict]) -> list[dict]:
+    """Healthy devices first, then natural name order, unnamed last, IP as tiebreaker."""
+
+    def sort_key(robot: dict) -> tuple:
+        healthy = 0 if robot.get("service_status") == "normal" else 1
+        name = str(robot.get("name") or "").strip()
+        unnamed = 0 if name else 1
+        ip = str(robot.get("ip") or "")
+        return (healthy, unnamed, _natural_sort_key(name or ip), _natural_sort_key(ip))
+
+    return sorted(robots, key=sort_key)
+
+
+def _interface_ip(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    return str(value).split("/", 1)[0].strip() or None
+
+
+def parse_networking_status(payload: dict, ip: str) -> dict[str, str | None]:
+    interfaces = payload.get("interfaces") if isinstance(payload, dict) else None
+    connection_type = "unknown"
+    ethernet_ip = None
+    wifi_ip = None
+    if isinstance(interfaces, dict):
+        for iface in interfaces.values():
+            if not isinstance(iface, dict):
+                continue
+            iface_ip = _interface_ip(iface.get("ipAddress") or iface.get("ip_address"))
+            iface_type = str(iface.get("type") or "").strip().lower()
+            if iface_type == "ethernet" and iface_ip:
+                ethernet_ip = iface_ip
+            elif iface_type in {"wifi", "wireless"} and iface_ip:
+                wifi_ip = iface_ip
+            if iface_ip == ip:
+                if iface_type == "ethernet":
+                    connection_type = "ethernet"
+                elif iface_type in {"wifi", "wireless"}:
+                    connection_type = "wifi"
+    return {
+        "connection_type": connection_type,
+        "ethernet_ip": ethernet_ip,
+        "wifi_ip": wifi_ip,
+    }
+
+
+def fetch_robot_networking_sync(ip: str, port: int = 31950) -> dict[str, str | None]:
+    defaults = {"connection_type": "unknown", "ethernet_ip": None, "wifi_ip": None}
+    try:
+        response = requests.get(
+            f"http://{ip}:{port}/networking/status",
+            headers=ROBOT_HEADERS,
+            timeout=setting.ROBOT_SCAN_HTTP_TIMEOUT_SECONDS,
+        )
+        if response.status_code != 200:
+            return defaults
+        return parse_networking_status(response.json(), ip)
+    except Exception as exc:
+        logger.debug("Robot %s networking status unavailable: %s", ip, exc)
+        return defaults
+
+
+def robot_identity_key(robot: dict) -> str:
+    serial = resolve_robot_serial(robot)
+    if serial:
+        return f"serial:{serial.casefold()}"
+    name = str(robot.get("name") or "").strip()
+    if name:
+        return f"name:{name.casefold()}"
+    return f"ip:{robot.get('ip') or ''}"
+
+
+def cluster_online_robots(robots: list[dict]) -> list[list[dict]]:
+    """Group scan hits that belong to the same physical robot."""
+    parent = list(range(len(robots)))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(left: int, right: int) -> None:
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parent[right_root] = left_root
+
+    serials = [resolve_robot_serial(robot) for robot in robots]
+    names = [str(robot.get("name") or "").strip().casefold() for robot in robots]
+    serial_owner: dict[str, int] = {}
+    for index, serial in enumerate(serials):
+        if not serial:
+            continue
+        key = serial.casefold()
+        if key in serial_owner:
+            union(index, serial_owner[key])
+        else:
+            serial_owner[key] = index
+
+    name_groups: dict[str, list[int]] = defaultdict(list)
+    for index, name in enumerate(names):
+        if name:
+            name_groups[name].append(index)
+    for indexes in name_groups.values():
+        group_serials = {serials[index].casefold() for index in indexes if serials[index]}
+        if len(group_serials) > 1:
+            continue
+        for index in indexes[1:]:
+            union(indexes[0], index)
+
+    ip_owner: dict[str, int] = {}
+    for index, robot in enumerate(robots):
+        related_ips = {
+            _interface_ip(robot.get("ip")),
+            _interface_ip(robot.get("ethernet_ip")),
+            _interface_ip(robot.get("wifi_ip")),
+        }
+        for related_ip in related_ips:
+            if not related_ip:
+                continue
+            if related_ip in ip_owner:
+                union(index, ip_owner[related_ip])
+            else:
+                ip_owner[related_ip] = index
+
+    clusters: dict[int, list[dict]] = {}
+    for index, robot in enumerate(robots):
+        clusters.setdefault(find(index), []).append(robot)
+    return list(clusters.values())
+
+
+def _connection_rank(robot: dict) -> int:
+    connection_type = str(robot.get("connection_type") or "unknown")
+    if connection_type == "ethernet":
+        return 0
+    if connection_type == "wifi":
+        return 2
+    return 1
+
+
+def annotate_robot_connections(robots: list[dict], *, fetch_missing: bool = True) -> list[dict]:
+    ip_types: dict[str, str] = {}
+
+    def remember(robot: dict) -> None:
+        ip = str(robot.get("ip") or "")
+        connection_type = str(robot.get("connection_type") or "")
+        if ip and connection_type in {"ethernet", "wifi"}:
+            ip_types[ip] = connection_type
+        ethernet_ip = _interface_ip(robot.get("ethernet_ip"))
+        wifi_ip = _interface_ip(robot.get("wifi_ip"))
+        if ethernet_ip:
+            ip_types[ethernet_ip] = "ethernet"
+        if wifi_ip:
+            ip_types[wifi_ip] = "wifi"
+
+    for robot in robots:
+        remember(robot)
+
+    if fetch_missing and not setting.use_simulated_device_scan():
+        for cluster in cluster_online_robots(robots):
+            if len(cluster) < 2:
+                continue
+            for robot in cluster:
+                ip = str(robot.get("ip") or "")
+                if not ip or ip in ip_types:
+                    continue
+                robot.update(fetch_robot_networking_sync(ip, int(robot.get("port") or 31950)))
+                remember(robot)
+
+    for robot in robots:
+        mapped = ip_types.get(str(robot.get("ip") or ""))
+        if mapped:
+            robot["connection_type"] = mapped
+        elif not robot.get("connection_type"):
+            robot["connection_type"] = "unknown"
+    return robots
+
+
+def dedupe_online_robots(robots: list[dict]) -> list[dict]:
+    """Keep one record per physical robot, preferring the ethernet address."""
+    kept: list[dict] = []
+    for members in cluster_online_robots(robots):
+        if len(members) == 1:
+            kept.extend(members)
+            continue
+        preferred = sorted(
+            members,
+            key=lambda robot: (_connection_rank(robot), str(robot.get("ip") or "")),
+        )[0]
+        kept.append(preferred)
+        dropped = [robot.get("ip") for robot in members if robot is not preferred]
+        logger.info(
+            "Deduplicated robot %s; kept %s (%s), dropped %s",
+            robot_identity_key(preferred),
+            preferred.get("ip"),
+            preferred.get("connection_type") or "unknown",
+            ", ".join(str(ip) for ip in dropped),
+        )
+    return kept
+
+
+def prepare_online_robots(robots: list[dict], *, fetch_missing: bool = True) -> list[dict]:
+    annotated = annotate_robot_connections([dict(robot) for robot in robots], fetch_missing=fetch_missing)
+    return sort_online_robots(dedupe_online_robots(annotated))
+
+
+def _sorted_scan_result(result: dict) -> dict:
+    original_online_count = len(result.get("online_robots") or [])
+    online = prepare_online_robots(list(result.get("online_robots") or []))
+    dropped = max(0, original_online_count - len(online))
+    result["online_robots"] = online
+    result["online_count"] = len(online)
+    if dropped:
+        result["total"] = max(0, int(result.get("total") or 0) - dropped)
+    result["abnormal_robots"] = [
+        robot for robot in online if robot.get("service_status") != "normal"
+    ]
+    result["abnormal_count"] = len(result["abnormal_robots"])
+    return result
 
 
 def shutdown_robot_service() -> None:
@@ -120,8 +347,19 @@ def load_robot_scan_cache(port: int = setting.ROBOT_HEALTH_PORT, network: str | 
         collection = get_robot_scan_cache_collection()
         doc = collection.find_one({"cache_key": cache_key}, {"_id": 0})
         if doc:
-            result = _result_from_cache_document(doc, port, network)
+            cached = _result_from_cache_document(doc, port, network)
+            original_ips = [robot.get("ip") for robot in cached.get("online_robots") or []]
+            result = _sorted_scan_result(cached)
             _robot_scan_memory_cache[cache_key] = deepcopy(result)
+            prepared_ips = [robot.get("ip") for robot in result.get("online_robots") or []]
+            if original_ips != prepared_ips:
+                try:
+                    collection.update_one(
+                        {"cache_key": cache_key},
+                        {"$set": {"result": result}},
+                    )
+                except Exception as exc:
+                    logger.warning("Deduplicated robot scan cache could not be persisted: %s", exc)
             return result
     except Exception as exc:
         logger.warning(
@@ -131,12 +369,12 @@ def load_robot_scan_cache(port: int = setting.ROBOT_HEALTH_PORT, network: str | 
 
     cached_result = _robot_scan_memory_cache.get(cache_key)
     if cached_result is not None:
-        return deepcopy(cached_result)
+        return _sorted_scan_result(deepcopy(cached_result))
 
     if setting.use_simulated_device_scan():
         from modules.system import simulating_seed
 
-        return simulating_seed.build_fake_scan_result(port)
+        return _sorted_scan_result(simulating_seed.build_fake_scan_result(port))
     return _empty_scan_result(port, network)
 
 
@@ -850,6 +1088,9 @@ def check_robot_health_sync(ip: str, port: int = 31950) -> dict:
         "max_api_version": None,
         "fw_version": None,
         "health_fetch_failed": False,
+        "connection_type": "unknown",
+        "ethernet_ip": None,
+        "wifi_ip": None,
     }
     health_detail_error: str | None = None
 
@@ -871,6 +1112,7 @@ def check_robot_health_sync(ip: str, port: int = 31950) -> dict:
                 _merge_robot_health_fields(robot_info, response.json())
             except Exception:
                 pass
+            robot_info.update(fetch_robot_networking_sync(ip, port))
             return robot_info
 
         robot_info["online"] = True
@@ -896,6 +1138,7 @@ def check_robot_health_sync(ip: str, port: int = 31950) -> dict:
             robot_info["health_fetch_failed"] = True
             robot_info["error"] = f"部分详细信息获取失败: {health_detail_error}"
             logger.warning(f"Robot {ip} health detail incomplete: {health_detail_error}")
+        robot_info.update(fetch_robot_networking_sync(ip, port))
     except Exception as exc:
         robot_info["error"] = str(exc)
         robot_info["service_status"] = "error"
@@ -977,7 +1220,7 @@ async def scan_robots(port: int = setting.ROBOT_HEALTH_PORT, network: str | None
             "Simulating robot scan returning %s fake online devices",
             result.get("online_count", 0),
         )
-        return result
+        return _sorted_scan_result(result)
 
     try:
         ip_list, scan_network, server_ip, scan_gateways = resolve_scan_targets(network)
@@ -1009,14 +1252,16 @@ async def scan_robots(port: int = setting.ROBOT_HEALTH_PORT, network: str | None
             f"设备扫描超过 {setting.ROBOT_SCAN_MAX_DURATION_SECONDS} 秒，已终止本次刷新"
         ) from exc
 
-    online_robots = [robot for robot in results if robot["online"]]
+    scanned_online = [robot for robot in results if robot["online"]]
+    online_robots = prepare_online_robots(scanned_online, fetch_missing=True)
     offline_robots = [robot for robot in results if not robot["online"]]
     abnormal_robots = [
         robot for robot in online_robots
         if robot.get("service_status") != "normal"
     ]
+    dropped = max(0, len(scanned_online) - len(online_robots))
     return {
-        "total": len(results),
+        "total": len(results) - dropped,
         "online_count": len(online_robots),
         "offline_count": len(offline_robots),
         "abnormal_count": len(abnormal_robots),

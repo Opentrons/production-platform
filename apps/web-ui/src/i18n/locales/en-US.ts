@@ -655,6 +655,9 @@ export default {
       firmwareVersion: 'FW Version',
       onlineStatus: 'Online Status',
       serviceStatus: 'Service Status',
+      connectionType: 'Connection',
+      ethernet: 'Ethernet',
+      wifi: 'WiFi',
       error: 'Error',
     },
     files: {

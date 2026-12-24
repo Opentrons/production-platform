@@ -655,6 +655,9 @@ export default {
       firmwareVersion: 'FW 版本',
       onlineStatus: '在线状态',
       serviceStatus: '服务状态',
+      connectionType: '连接方式',
+      ethernet: '网线',
+      wifi: 'WiFi',
       error: '错误信息',
     },
     files: {
