@@ -21,7 +21,7 @@ const instantiate = new Function('dependencies', `
   ${script}
   return { addForm, addDialogVisible, addDialogError, canCaptureVersion, captureAddVersion,
     openAddVersionDialog, onAddProductChange, onAddParentChange, captureTestOptions, inferProductType, barcodeRows, duroCatalog,
-    comparisonRules, testRecords, comparisonRowsForRule, referenceChildren, copyComparisonRule,
+    comparisonRules, testRecords, comparisonRowsForRule, referenceChildren, copyComparisonRule, dashboard, testSearch,
     openComparisonDialog, comparisonDialogGroups, selectedTestKeyByRecord,
     openRuleDialog, ruleForm, ruleTestOptions, saveComparisonRule, onRuleDuroProductChange, canSaveRule,
     addManualTest, numberedTest, canAddManualTest,
@@ -39,7 +39,7 @@ const group = {
 function comparisonRule(target = product) {
   return {
     product_type: target.key, duro_product_id: group.product_id, duro_parent_id: group.parent_id,
-    test_names: target.test_names, fields: ['firmware'],
+    test_names: [...target.test_names], fields: ['firmware'],
   }
 }
 
@@ -68,6 +68,53 @@ async function form(captureVersion, prompt, completeVersionBarcode, overrides = 
   page.onAddProductChange()
   return page
 }
+
+test('dashboard follows filtered barcodes, excludes incomplete results and counts each failed test once', async () => {
+  const page = await form()
+  assert.equal(page.dashboard.value.rate, '—')
+  const makeRecord = (barcode, firmware) => ({
+    _id: barcode, barcode, product_type: product.key, tests: { test1: {
+      test_name: testName, duro_product_id: 'single', duro_parent_id: 'parent',
+      instrument: { firmware_version: firmware },
+    } },
+  })
+  const failed = makeRecord('SAMPLE-A', '77')
+  const passed = makeRecord('SAMPLE-B', '72')
+  passed.alert_count = 2
+  page.testRecords.value = [failed, passed, makeRecord('SAMPLE-C', ''), { ...makeRecord('SAMPLE-D', '79'), product_type: 'robot' }]
+  assert.deepEqual(page.dashboard.value, {
+    total: 4, types: 2, pass: 1, fail: 1, todo: 1, excluded: 1, rate: '50.0%', alerts: 3, affected: 2,
+  })
+  page.comparisonRules.value.push({ ...page.comparisonRules.value[0], id: 'duplicate' })
+  assert.equal(page.dashboard.value.alerts, 3)
+  page.testSearch.value = 'sample-a'
+  assert.equal(page.dashboard.value.total, 1)
+  assert.equal(page.dashboard.value.rate, '0.0%')
+  page.testRecords.value[0].alert_count = 1
+  page.testRecords.value[0].tests.test1.comparison_status = 'FAIL'
+  assert.equal(page.dashboard.value.alerts, 1)
+  page.testSearch.value = 'no match'
+  assert.equal(page.dashboard.value.total, 0)
+  assert.equal(page.dashboard.value.rate, '—')
+})
+
+test('a passing retest carries over an older failed result', async () => {
+  const page = await form(async payload => {
+    const entry = { ...payload, queried_at: 'now', instrument: { firmware_version: '72' } }
+    const record = { _id: 'row', barcode: 'P50S123', product_type: product.key, tests: { test1: entry } }
+    return { data: { test_key: 'test1', record, previous_test: { ...entry, instrument: { firmware_version: '73' } } } }
+  }, undefined, undefined, { robotApi: {
+    recordVersionComparison: async (id, payload) => {
+      assert.equal(id, 'row')
+      assert.deepEqual(payload, { test_key: 'test1', queried_at: 'now', status: 'PASS', previous_failed: true })
+      return { data: { alert_count: 1 } }
+    },
+  } })
+  page.addForm.deviceIp = '192.168.6.1'
+  await page.captureAddVersion()
+  assert.equal(page.dashboard.value.alerts, 1)
+  assert.equal(page.dashboard.value.rate, '100.0%')
+})
 
 test('product detection ignores digits in part numbers and recognizes Flex variants', async () => {
   assert.ok(!component.includes('v-model="addForm.productType"'))
@@ -244,8 +291,8 @@ test('manual IP, signature and scope survive retry and update the saved row imme
   assert.equal(page.barcodeRows.value[0].firmware, '72')
 })
 
-for (const [firmware, status, type] of [['72', 'PASS', 'success'], ['73', 'FAIL', 'error'], ['', 'TODO', 'warning']]) {
-  test(`capture alert shows ${status} for the current test despite an unrelated pending test`, async () => {
+for (const [firmware, status, type] of [['72', 'PASS', 'success'], ['N/A', 'PASS', 'success'], ['73', 'FAIL', 'error'], ['', 'TODO', 'warning']]) {
+  test(`capture alert shows ${status} for firmware "${firmware}" despite an unrelated pending test`, async () => {
     const alerts = []
     const page = await form(async payload => {
       const entry = { ...payload, instrument: { firmware_version: firmware } }
@@ -287,7 +334,7 @@ test('Duro references stay within the selected product, parent and single test s
   )
   const rows = () => page.comparisonRowsForRule(record, rule)
   assert.deepEqual(rows()[0].target, { test_version: '—', app_version: '8.8.0', firmware: '67' })
-  assert.equal(rows()[0].status, 'TODO')
+  assert.equal(rows()[0].status, 'PASS')
   assert.equal(rows()[0].componentId, 'diag')
   assert.equal(rows()[0].statusHint, '')
   matching.test_commit_id = 'cdbb0a59dc'
@@ -456,7 +503,7 @@ test('comparison details use the device short hash when the full commit is unava
   child.test_commit_id = 'f'.repeat(40)
   assert.equal(row().status, 'FAIL')
   entry.test_version = 'N/A'
-  assert.equal(row().status, 'FAIL')
+  assert.equal(row().status, 'PASS')
 })
 
 test('comparison respects selection, edits, missing firmware and the selected Duro group', async () => {
@@ -479,7 +526,7 @@ test('comparison respects selection, edits, missing firmware and the selected Du
   assert.equal(page.referenceChildren.value.length, 0)
   child.comparison_enabled = true
   child.firmware_version = null
-  assert.equal(status(), 'TODO')
+  assert.equal(status(), 'PASS')
   page.testRecords.value[0].tests.test1.duro_product_id = 'different-oem'
   assert.equal(status(), 'N/A')
   delete page.testRecords.value[0].tests.test1.duro_product_id
@@ -601,12 +648,42 @@ test('SSH failure is shown once without another confirmation or a save', async (
   assert.equal(page.canCaptureVersion.value, true)
 })
 
+test('saved tests skip N/A readings and dash references without masking mismatches', async () => {
+  const page = await form()
+  const rule = page.comparisonRules.value[0]
+  rule.fields = ['test_version', 'app_version', 'firmware']
+  const child = page.duroCatalog.value.groups[0].children[0]
+  Object.assign(child, { test_commit_id: '-', app_version: '9.0.0', firmware_version: '—' })
+  const entry = { test_name: testName, test_version: 'abcd012345', robot: { api_version: ' n/a ' },
+    instrument: { firmware_version: '73' } }
+  const record = { _id: 'saved', product_type: product.key, tests: { test1: entry } }
+  const original = structuredClone(record)
+  page.testRecords.value = [record]
+  const status = () => page.barcodeRows.value[0].compareStatus
+  assert.equal(status(), 'PASS')
+  page.openComparisonDialog(page.barcodeRows.value[0])
+  assert.equal(page.comparisonDialogGroups.value[0].rows[0].status, 'PASS')
+  assert.deepEqual(record, original)
+  child.firmware_version = '72'
+  assert.equal(status(), 'FAIL')
+  page.testRecords.value[0].tests.test1.instrument.firmware_version = 'N/A'
+  assert.equal(status(), 'PASS')
+  page.testRecords.value[0].tests.test1.robot.api_version = '9.1.0'
+  assert.equal(status(), 'FAIL')
+  child.app_version = '-'
+  assert.equal(status(), 'PASS')
+})
+
 test('Robot firmware skips unavailable nodes', async () => {
   const page = await form()
+  page.comparisonRules.value[0].productType = 'robot'
   page.testRecords.value = [{ _id: 'row', product_type: 'robot', tests: { test1: {
     test_name: testName, subsystems: [{ firmware_version: 'N/A' }, { firmware_version: '67' }],
   } } }]
   assert.equal(page.barcodeRows.value[0].firmware, '67')
+  page.testRecords.value[0].tests.test1.subsystems.pop()
+  assert.equal(page.barcodeRows.value[0].firmware, 'N/A')
+  assert.equal(page.barcodeRows.value[0].compareStatus, 'PASS')
 })
 
 test('Z Stage prompts for the Robot SN and saves only the typed barcode', async () => {

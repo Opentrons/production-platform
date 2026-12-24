@@ -5,7 +5,10 @@ from typing import Any
 
 import core.config as setting
 from core.persistence import get_message_database
+from modules.ecn.approval import populate_approvals
+from modules.ecn.definition import ecn_comparison_key
 from modules.ecn.models import EcnRecord
+from modules.ecn.people import normalize_submitter
 from pymongo import UpdateOne
 
 
@@ -72,6 +75,19 @@ class MongoEcnRepository:
         result = collection.delete_many(stale)
         return int(getattr(result, "deleted_count", 0))
 
+    def approval_index(self, table: str) -> dict[str, EcnRecord]:
+        documents = self._collection().find(self._selector(table), {"ecn_number": 1, "form_number": 1, "table": 1})
+        records = [self._from_document(document) for document in documents]
+        populate_approvals(records)
+        return {record.id: record for record in records}
+
+    def ipqc_keys(self) -> set[tuple[int, ...]]:
+        documents = self._collection().find(self._selector("ipqc"), {"ecn_number": 1, "form_number": 1, "_id": 0})
+        return {
+            key for document in documents
+            if (key := ecn_comparison_key(document.get("ecn_number") or "", document.get("form_number") or ""))
+        }
+
     def list(
         self,
         *,
@@ -81,21 +97,31 @@ class MongoEcnRepository:
         sort_order: str,
         table: str = "eng",
         status: str = "",
+        record_ids: list[str] | None = None,
     ) -> tuple[list[EcnRecord], int]:
         selector: dict[str, Any] = self._selector(table)
         filters: list[dict[str, Any]] = [selector]
         if search:
             expression = {"$regex": re.escape(search), "$options": "i"}
+            person_field = "extra_fields.issuer" if table == "ipqc" else "changed_by"
+            query_name = normalize_submitter(search).casefold()
+            people = [
+                name for name in self.changed_by_options(table)
+                if query_name in normalize_submitter(name).casefold()
+            ]
             filters.append({"$or": [
                     {"ecn_number": expression},
                     {"ecn_title": expression},
                     {"form_number": expression},
                     {"product_name": expression},
                     {"change_item": expression},
-                    {"changed_by": expression},
+                    {person_field: expression},
+                    {person_field: {"$in": people}},
                 ]})
         if status:
             filters.append({"extra_fields.status": status})
+        if record_ids is not None:
+            filters.append({"_id": {"$in": record_ids}})
         if len(filters) > 1:
             selector = {"$and": filters}
         collection = self._collection()
@@ -189,7 +215,8 @@ class MongoEcnRepository:
         return int(documents[0]["_ecn_sequence_number"])
 
     def changed_by_options(self, table: str = "eng") -> list[str]:
-        return sorted(value for value in self._collection().distinct("changed_by", self._selector(table))
+        field = "extra_fields.issuer" if table == "ipqc" else "changed_by"
+        return sorted(value for value in self._collection().distinct(field, self._selector(table))
                       if isinstance(value, str) and value.strip())
 
     def insert_created(self, record: EcnRecord) -> None:
@@ -216,7 +243,7 @@ class MongoEcnRepository:
 
     @staticmethod
     def _to_document(record: EcnRecord) -> dict[str, Any]:
-        document = record.model_dump(mode="python")
+        document = record.model_dump(mode="python", exclude={"approval_status", "approval_status_key", "ipqc_registered"})
         document["_id"] = document.pop("id")
         return document
 

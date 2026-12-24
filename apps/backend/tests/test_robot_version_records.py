@@ -457,6 +457,28 @@ def test_business_capture_uses_mongodb(tmp_path: Path, monkeypatch) -> None:
     assert history["records"][0]["barcode"] == "FLXA1001"
 
 
+def test_comparison_count_survives_retests_and_duplicate_requests(monkeypatch):
+    collection = mongomock.MongoClient().db.versions
+    monkeypatch.setattr(version_records, "_get_collection", lambda: collection)
+    app = FastAPI()
+    app.include_router(robots.router)
+    client = TestClient(app)
+    entry = {"sn": "FLXA1001", "test_name": "1. Test", "robot_ip": "192.168.6.1", "queried_by": "Alice"}
+    first = version_records._save_capture("robot", {**entry, "queried_at": "first"})
+    url = f"/robots/version-history/{first['record']['_id']}/comparison"
+    payload = {"test_key": first["test_key"], "queried_at": "first", "status": "FAIL"}
+    assert client.post(url, json=payload).json() == {"alert_count": 1}
+    assert client.post(url, json=payload).json() == {"alert_count": 1}
+    second = version_records._save_capture("robot", {**entry, "queried_at": "second"})
+    assert second["previous_test"] is None
+    assert client.post(url, json=payload).status_code == 409
+    assert client.post(url, json={**payload, "queried_at": "second", "status": "PASS"}).json() == {"alert_count": 1}
+    record = version_records.list_history()["records"][0]
+    assert record["tests"]["test1"]["comparison_status"] == "PASS"
+    assert record["alert_count"] == 1
+    assert client.post(url, json={**payload, "test_key": "test1.other"}).status_code == 400
+
+
 def test_delete_history_by_id_returned_from_mongo_list(monkeypatch):
     collection = mongomock.MongoClient().test.versions
     monkeypatch.setattr(version_records, "_get_collection", lambda: collection)

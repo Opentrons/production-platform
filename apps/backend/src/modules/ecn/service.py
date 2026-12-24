@@ -12,9 +12,12 @@ from core.logging import get_logger
 from modules.ecn.definition import (
     ECN_FOLDER_ID,
     ECN_NUMBER_PATTERN,
+    ecn_comparison_key,
     normalize_ecn_number,
 )
+from modules.ecn.people import CONTACTS, assignee, normalize_submitter
 from modules.ecn.models import (
+    NOT_CREATED,
     EcnCreateRequest,
     EcnCreateResponse,
     EcnRecord,
@@ -80,6 +83,8 @@ class EcnConflictError(RuntimeError):
 
 
 class EcnRepository(Protocol):
+    def approval_index(self, table: str) -> dict[str, EcnRecord]: ...
+    def ipqc_keys(self) -> set[tuple[int, ...]]: ...
     def google_count(self) -> int: ...
     def insert_initial_google_records(self, records: list[EcnRecord]) -> int: ...
     def list(
@@ -90,6 +95,7 @@ class EcnRepository(Protocol):
         page_size: int,
         sort_order: str,
         status: str = "",
+        record_ids: list[str] | None = None,
     ) -> tuple[list[EcnRecord], int]: ...
     def status_options(self, table: str = "eng") -> list[str]: ...
     def max_sequence_number(self) -> int | None: ...
@@ -118,11 +124,26 @@ class EcnService:
             return ECN_IPQC_MASTER_SPREADSHEET_ID, ECN_IPQC_MASTER_SHEET_GID, f"https://docs.google.com/spreadsheets/d/{ECN_IPQC_MASTER_SPREADSHEET_ID}/edit?gid={ECN_IPQC_MASTER_SHEET_GID}#gid={ECN_IPQC_MASTER_SHEET_GID}"
         return ECN_MASTER_SPREADSHEET_ID, ECN_MASTER_SHEET_GID, ECN_MASTER_SOURCE_URL
 
+    def assign_statuses(self, records: list[EcnRecord]) -> None:
+        needs_ipqc = any(record.table == "eng" for record in records)
+        ipqc_keys = self.repository.ipqc_keys() if needs_ipqc else set()
+        for record in records:
+            key = ecn_comparison_key(record.ecn_number, record.form_number)
+            record.ipqc_registered = bool(key) and (record.table == "ipqc" or key in ipqc_keys)
+            if record.approval_status == NOT_CREATED:
+                record.approval_status_key = "NOT_CREATED"
+            elif record.approval_status == "已完成":
+                record.approval_status_key = "APPROVED"
+            else:
+                record.approval_status_key = "ERROR" if record.approval_status == "Error" else "OTHER"
+
     def list_records(
         self,
         *,
         search: str = "",
         status: str = "",
+        approval_status: list[str] | None = None,
+        ipqc_registered: bool | None = None,
         page: int = 1,
         page_size: int = 50,
         sort_order: str = "desc",
@@ -132,6 +153,15 @@ class EcnService:
     ) -> EcnRecordsResponse:
         bootstrapped = bootstrap and self.ensure_bootstrapped(table=table)
         list_kwargs = dict(search=search.strip(), page=page, page_size=page_size, sort_order=sort_order)
+        approvals = self.repository.approval_index(table)
+        self.assign_statuses(list(approvals.values()))
+        selected = set(approval_status or [])
+        if selected or ipqc_registered is not None:
+            list_kwargs["record_ids"] = [
+                row.id for row in approvals.values()
+                if (not selected or row.approval_status in selected)
+                and (ipqc_registered is None or row.ipqc_registered == ipqc_registered)
+            ]
         if status.strip():
             list_kwargs["status"] = status.strip()
         if table != "eng":
@@ -146,14 +176,24 @@ class EcnService:
             if refresh_issued_dates
             else records
         )
+        for record in listed_records:
+            if source := approvals.get(record.id):
+                record.approval_status = source.approval_status
+                record.approval_status_key = source.approval_status_key
+                record.ipqc_registered = source.ipqc_registered
+        options = self.repository.changed_by_options(table) if table != "eng" else self.repository.changed_by_options()
+        names = {normalize_submitter(name) for name in options}
+        names.update(CONTACTS)
         return EcnRecordsResponse(
             records=listed_records,
+            approval_status_options=sorted({row.approval_status for row in approvals.values()}),
             total=total,
             page=page,
             page_size=page_size,
             bootstrapped=bootstrapped,
             next_ecn_number=self._next_ecn_number(table=table),
-            changed_by_options=self.repository.changed_by_options(table) if table != "eng" else self.repository.changed_by_options(),
+            changed_by_options=sorted(names),
+            submitter_emails={name: CONTACTS[owner] for name in names if (owner := assignee(name))},
             status_options=self.repository.status_options(table) if hasattr(self.repository, "status_options") else [],
             source_url=self._master(table)[2],
             table=table,
