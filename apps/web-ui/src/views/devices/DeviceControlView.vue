@@ -346,7 +346,7 @@
                         type="primary"
                         plain
                         :disabled="Boolean(sshCommandDatabaseError)"
-                        @click="openCreateSshCommand"
+                        @click="commandEditor?.create()"
                       >
                         {{ t('devices.workbench.command.addCommand') }}
                       </el-button>
@@ -375,8 +375,8 @@
                       </el-table-column>
                       <el-table-column :label="t('devices.workbench.command.action')" width="130" fixed="right">
                         <template #default="scope">
-                          <el-button link type="primary" @click="openEditSshCommand(scope.row)">{{ t('common.actions.edit') }}</el-button>
-                          <el-button link type="danger" @click="removeSshCommand(scope.row)">{{ t('common.actions.delete') }}</el-button>
+                          <el-button link type="primary" @click="commandEditor?.edit(scope.row)">{{ t('common.actions.edit') }}</el-button>
+                          <el-button link type="danger" @click="commandEditor?.remove(scope.row)">{{ t('common.actions.delete') }}</el-button>
                         </template>
                       </el-table-column>
                     </el-table>
@@ -1441,41 +1441,7 @@
       </el-tabs>
     </section>
 
-    <el-dialog
-      v-model="sshCommandDialogVisible"
-      :title="t(editingSshCommandId ? 'devices.workbench.command.editCustom' : 'devices.workbench.command.addCustom')"
-      width="620px"
-      destroy-on-close
-    >
-      <div class="ssh-command-dialog-form">
-        <label class="command-field">
-          <span>{{ t('devices.workbench.command.commandName') }}</span>
-          <el-input v-model="sshCommandForm.name" maxlength="80" show-word-limit :placeholder="t('devices.workbench.command.namePlaceholder')" />
-        </label>
-        <label class="command-field">
-          <span>{{ t('devices.workbench.command.commandProperty') }}</span>
-          <el-select v-model="sshCommandForm.tag">
-            <el-option :label="t('devices.workbench.command.general')" value="general" />
-            <el-option :label="t('devices.workbench.command.risk')" value="risk" />
-          </el-select>
-        </label>
-        <label class="command-field">
-          <span class="command-field-title">
-            {{ t('devices.workbench.command.content') }}
-            <small>{{ t('devices.workbench.command.contentHint') }}</small>
-          </span>
-          <el-input v-model="sshCommandForm.command" type="textarea" :rows="8" maxlength="20000" show-word-limit />
-        </label>
-        <label class="command-field">
-          <span>{{ t('devices.workbench.command.description') }}</span>
-          <el-input v-model="sshCommandForm.description" type="textarea" :rows="3" maxlength="500" show-word-limit />
-        </label>
-      </div>
-      <template #footer>
-        <el-button @click="sshCommandDialogVisible = false">{{ t('common.actions.cancel') }}</el-button>
-        <el-button type="primary" :loading="sshCommandSaving" @click="saveSshCommand">{{ t('common.actions.save') }}</el-button>
-      </template>
-    </el-dialog>
+    <SshCommandEditor ref="commandEditor" @saved="commandSaved" @deleted="commandDeleted" />
 
     <el-dialog
       v-model="versionCaptureDialogVisible"
@@ -1635,6 +1601,7 @@ import DeviceLogHistoryPanel from '@/views/devices/components/DeviceLogHistoryPa
 import DeviceAppLogAnalysisPanel from '@/views/devices/components/DeviceAppLogAnalysisPanel.vue'
 import DeviceSystemImagePanel from '@/views/devices/components/DeviceSystemImagePanel.vue'
 import DeviceCodeFlashPanel from '@/views/devices/components/DeviceCodeFlashPanel.vue'
+import SshCommandEditor from './components/SshCommandEditor.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -1735,15 +1702,7 @@ const sshCommandTimeout = ref(30)
 const sshCommandRunning = ref(false)
 const sshCommandResult = ref<RobotSshCommandExecuteResult | null>(null)
 const sshCommandExecutionError = ref('')
-const sshCommandDialogVisible = ref(false)
-const sshCommandSaving = ref(false)
-const editingSshCommandId = ref('')
-const sshCommandForm = ref({
-  name: '',
-  command: '',
-  description: '',
-  tag: 'general' as RobotSshCommand['tag']
-})
+const commandEditor = ref<InstanceType<typeof SshCommandEditor>>()
 
 const RISK_COMMAND_WARNING = computed(() => t('devices.workbench.command.riskWarning'))
 
@@ -2849,73 +2808,15 @@ async function runSshCommand() {
   }
 }
 
-function openCreateSshCommand() {
-  editingSshCommandId.value = ''
-  sshCommandForm.value = { name: '', command: '', description: '', tag: 'general' }
-  sshCommandDialogVisible.value = true
+async function commandSaved(command: RobotSshCommand) {
+  await loadSshCommands(false)
+  selectedSshCommandId.value = command.id
+  sshCommandText.value = command.command
 }
 
-function openEditSshCommand(command: RobotSshCommand) {
-  editingSshCommandId.value = command.id
-  sshCommandForm.value = {
-    name: command.name,
-    command: command.command,
-    description: command.description || '',
-    tag: command.tag || 'general'
-  }
-  sshCommandDialogVisible.value = true
-}
-
-async function saveSshCommand() {
-  const payload = {
-    name: sshCommandForm.value.name.trim(),
-    command: sshCommandForm.value.command.trim(),
-    description: sshCommandForm.value.description.trim(),
-    tag: sshCommandForm.value.tag
-  }
-  if (!payload.name) {
-    ElMessage.warning(t('devices.workbench.command.enterName'))
-    return
-  }
-  if (!payload.command) {
-    ElMessage.warning(t('devices.workbench.command.enterContent'))
-    return
-  }
-
-  sshCommandSaving.value = true
-  try {
-    const response = editingSshCommandId.value
-      ? await robotApi.updateSshCommand(editingSshCommandId.value, payload)
-      : await robotApi.createSshCommand(payload)
-    sshCommandDialogVisible.value = false
-    await loadSshCommands(false)
-    selectedSshCommandId.value = response.data.id
-    sshCommandText.value = response.data.command
-    ElMessage.success(t(editingSshCommandId.value ? 'devices.workbench.command.updated' : 'devices.workbench.command.added'))
-  } catch (error: any) {
-    ElMessage.error(t('devices.workbench.command.saveFailed', { error: normalizeError(error) }))
-  } finally {
-    sshCommandSaving.value = false
-  }
-}
-
-async function removeSshCommand(command: RobotSshCommand) {
-  try {
-    await ElMessageBox.confirm(
-      t('devices.workbench.command.deleteConfirm', { name: command.name }),
-      t('devices.workbench.command.deleteTitle'),
-      { type: 'warning', confirmButtonText: t('common.actions.delete'), cancelButtonText: t('common.actions.cancel') }
-    )
-    await robotApi.deleteSshCommand(command.id)
-    if (selectedSshCommandId.value === command.id) {
-      selectedSshCommandId.value = ''
-    }
-    await loadSshCommands(false)
-    ElMessage.success(t('devices.workbench.command.deleted'))
-  } catch (error: any) {
-    if (error === 'cancel' || error === 'close') return
-    ElMessage.error(t('devices.workbench.command.deleteFailed', { error: normalizeError(error) }))
-  }
+function commandDeleted(id: string) {
+  if (selectedSshCommandId.value === id) selectedSshCommandId.value = ''
+  void loadSshCommands(false)
 }
 
 async function runBatchCommand() {
@@ -3727,11 +3628,6 @@ onMounted(async () => {
   margin: 5px 0 0;
   color: var(--console-muted);
   font-size: 12px;
-}
-
-.ssh-command-dialog-form {
-  display: grid;
-  gap: 16px;
 }
 
 .version-capture-form {

@@ -191,6 +191,10 @@ class TerminalSize(BaseModel):
     rows: int = Field(ge=1, le=250)
 
 
+class DeviceTerminalRequest(TerminalSize):
+    scan_port: int = Field(default=31950, ge=1, le=65535)
+
+
 class TestExecutionWaitingInputRequest(BaseModel):
     node_id: str
     expect: str | None = None
@@ -236,6 +240,7 @@ class ExecutionSummary(BaseModel):
 
 class TestExecutionRunResponse(ExecutionSummary):
     owner_id: str = Field(default="", exclude=True)
+    device_terminal: bool = False
     terminal_ready: bool = False
     event_offset: int = 0
     waiting_node_id: str | None = None

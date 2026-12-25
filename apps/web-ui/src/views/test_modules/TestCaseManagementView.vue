@@ -4,6 +4,7 @@
       <TestCaseTree
         :products="tree.products"
         :selected-id="selectedCase?.id ?? null"
+        @open-history="historyVisible = true"
         @create-product="openProductDialog"
         @create-type="openTypeDialog"
         @create-case="openCaseDialog"
@@ -106,22 +107,20 @@
         <div class="editor-main">
           <section class="case-editor-section">
             <div class="section-title">
-              <div class="title-with-toggle">
-                <el-tooltip :content="t(isCaseInfoCollapsed ? 'testManagement.expandInfo' : 'testManagement.collapseInfo')" placement="right">
-                  <button
-                    class="section-toggle"
-                    type="button"
-                    :aria-label="t(isCaseInfoCollapsed ? 'testManagement.expandInfo' : 'testManagement.collapseInfo')"
-                    @click="isCaseInfoCollapsed = !isCaseInfoCollapsed"
-                  >
-                    <span>{{ isCaseInfoCollapsed ? '›' : '˅' }}</span>
-                  </button>
-                </el-tooltip>
+              <button
+                class="section-toggle"
+                type="button"
+                :title="t(isCaseInfoCollapsed ? 'testManagement.expandInfo' : 'testManagement.collapseInfo')"
+                aria-controls="case-info-fields"
+                :aria-expanded="!isCaseInfoCollapsed"
+                @click="isCaseInfoCollapsed = !isCaseInfoCollapsed"
+              >
+                <el-icon class="expand-icon" aria-hidden="true"><ArrowRight /></el-icon>
                 <span>{{ t('testManagement.caseInfo') }}</span>
-              </div>
+              </button>
               <small v-if="hasCaseChanges">{{ t('testManagement.unsaved') }}</small>
             </div>
-            <div v-show="!isCaseInfoCollapsed" class="editor-grid">
+            <div v-show="!isCaseInfoCollapsed" id="case-info-fields" class="editor-grid">
               <label class="edit-field is-wide">
                 <span>{{ t('testManagement.caseName') }}</span>
                 <el-input v-model="caseDraft.name" :placeholder="t('testManagement.caseNamePlaceholder')" />
@@ -241,7 +240,7 @@
                 :class="{ 'is-connecting': Boolean(connectionDraft) }"
                 :style="canvasSurfaceStyle"
               >
-                <svg class="flow-edges" :viewBox="`0 0 ${canvasSize.width} ${canvasSize.height}`" aria-hidden="true">
+                <svg class="flow-edges" aria-hidden="true">
                   <defs>
                     <marker
                       id="flow-arrow"
@@ -620,12 +619,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppLocale } from '@/i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, Clock, Close, Delete, Document, EditPen, Plus, Refresh, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowRight, Check, Clock, Close, Delete, Document, EditPen, Plus, Refresh, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
 import { type RobotInfo } from '@/scripts/api'
 import TestCaseTree from '@/views/test_modules/components/TestCaseTree.vue'
 import TestRunTerminal from './components/TestRunTerminal.vue'
@@ -690,7 +689,10 @@ const runningNodeId = ref<string | null>(null)
 const completedNodeIds = ref<string[]>([])
 const isFlowPreviewRunning = ref(false)
 const isPreviewMode = ref(true)
-const isCaseInfoCollapsed = ref(false)
+const isCaseInfoCollapsed = ref(true)
+watch(() => selectedCase.value?.id, () => {
+  isCaseInfoCollapsed.value = true
+})
 const canvasSurfaceRef = ref<HTMLElement | null>(null)
 const activeExecutionRun = ref<TestExecutionRun | null>(null)
 const waitingInputNode = ref<TestCaseNode | null>(null)
@@ -2001,14 +2003,15 @@ onBeforeUnmount(() => {
 }
 
 .editor-main {
-  min-height: 0;
-  overflow: auto;
-}
-
-.editor-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  box-sizing: border-box;
   min-width: 0;
+  min-height: 0;
   height: 100%;
   padding: 0 20px 20px;
+  overflow: auto;
 }
 
 .node-drawer {
@@ -2041,31 +2044,34 @@ onBeforeUnmount(() => {
   font-weight: 800;
 }
 
-.title-with-toggle {
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
 .section-toggle {
-  width: 16px;
-  height: 16px;
+  min-height: 32px;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  padding: 0;
+  gap: 8px;
+  padding: 0 8px;
   border: 0;
+  border-radius: 4px;
   background: transparent;
-  color: #7a8596;
+  color: inherit;
   font: inherit;
-  font-size: 16px;
-  line-height: 1;
+  line-height: 20px;
   cursor: pointer;
 }
 
-.section-toggle:hover {
-  color: #172033;
+.section-toggle:hover,
+.section-toggle:focus-visible {
+  background: #eef3f8;
+}
+
+.section-toggle .expand-icon {
+  font-size: 14px;
+  color: #8a96a8;
+  transition: transform 0.16s ease;
+}
+
+.section-toggle[aria-expanded="true"] .expand-icon {
+  transform: rotate(90deg);
 }
 
 .flow-actions {
@@ -2114,6 +2120,10 @@ onBeforeUnmount(() => {
 }
 
 .flow-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(160px, 1fr);
+  row-gap: 12px;
   padding: 18px 0 0;
 }
 
@@ -2154,8 +2164,6 @@ onBeforeUnmount(() => {
 
 .node-canvas {
   position: relative;
-  height: 430px;
-  margin-top: 12px;
   overflow: auto;
   border: 1px solid #dce3eb;
   background: #eef3f8;

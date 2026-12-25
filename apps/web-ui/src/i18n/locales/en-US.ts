@@ -689,6 +689,11 @@ export default {
     unnamed: 'Unnamed device',
     info: 'Device information',
     actionMenu: 'Device actions',
+    terminal: {
+      open: 'New Terminal', shortcuts: 'Shortcuts', connected: 'Connected', disconnected: 'Disconnected',
+      reconnect: 'Reconnect', shared: 'Shared with Device Control across all devices', send: 'Send to this terminal',
+      empty: 'No shortcuts yet', failed: 'Could not connect to the terminal. Please retry.'
+    },
     enterControl: 'Open Device Controls',
     infoTitle: 'Device Information - {ip}',
     infoLoadFailed: 'Unable to load device information',
@@ -1734,6 +1739,7 @@ export default {
     noTypes: 'No test types', caseCount: '{count} cases', createCase: 'Create Test Case', noCases: 'No cases',
   },
   testManagement: {
+    previousPage: 'Previous', nextPage: 'Next',
     history: 'Run History', resume: 'Resume', viewOutput: 'View Output', noRuns: 'No test runs yet', currentNode: 'Current node',
     terminalIdle: 'Select a Robot and click Run to start the test.', reconnecting: 'Reconnecting…', truncated: 'Earlier output was truncated',
     saveBeforeRun: 'Save your changes to the current case first.', connecting: 'Connecting',

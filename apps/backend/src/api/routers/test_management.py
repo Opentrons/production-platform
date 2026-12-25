@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from ipaddress import IPv4Address
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
 from api.models import TestDataResponse
+from core import config
 from modules.auth.dependencies import get_auth_service, require_platform_access
 from modules.auth.permissions import role_has_module
 from modules.data_analysis import data as data_service
@@ -35,7 +37,7 @@ from modules.test_management.domain.models import (
     TestType,
     TestTypeCreate,
 )
-from modules.test_management.domain.models.domain import ExecutionSummary, TerminalInput, TerminalSize
+from modules.test_management.domain.models.domain import DeviceTerminalRequest, ExecutionSummary, TerminalInput, TerminalSize
 from modules.test_management.domain.services.test_case_service import (
     TestCaseValidationError,
     test_case_service,
@@ -121,9 +123,11 @@ async def get_test_execution_status():
     return test_execution_manager.get_status()
 
 
-def execution_user(user=Depends(require_platform_access), service=Depends(get_auth_service)) -> str:
+def execution_user(request: Request, user=Depends(require_platform_access), service=Depends(get_auth_service)) -> str:
     if not role_has_module(service.store.get_role_permissions(), user.role, "product_line_tests"):
         raise HTTPException(403, "Production testing permission required")
+    if request.path_params.get("run_id", "").startswith("terminal_") and user.role not in {"admin", "engineer"}:
+        raise HTTPException(403, "Device terminal access denied")
     return user.id
 
 
@@ -140,8 +144,35 @@ def active_canvas(run: TestExecutionRunResponse = Depends(owned_run)):
 
 
 @router.get("/test-execution/runs", response_model=list[ExecutionSummary])
-def test_execution_history(owner: str = Depends(execution_user)):
-    return test_execution_manager.history(owner)
+def test_execution_history(
+    owner: str = Depends(execution_user),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=250),
+):
+    return test_execution_manager.history(owner, offset=offset, limit=limit)
+
+
+@router.post("/robots/{ip}/control/terminal", response_model=TestExecutionRunResponse)
+def open_device_terminal(
+    ip: IPv4Address,
+    payload: DeviceTerminalRequest,
+    owner: str = Depends(execution_user),
+    user=Depends(require_platform_access),
+):
+    if user.role not in {"admin", "engineer"}:
+        raise HTTPException(403, "Device terminal access denied")
+    if config.use_simulated_device_scan():
+        raise HTTPException(409, "模拟设备不支持 SSH 终端")
+    try:
+        robots = robot_service.load_robot_scan_cache(payload.scan_port)["online_robots"]
+    except RuntimeError as exc:
+        raise HTTPException(503, "无法读取在线设备列表") from exc
+    if not any(robot["ip"] == str(ip) and robot.get("online", True) for robot in robots):
+        raise HTTPException(400, "请选择在线 Robot，或刷新设备列表后重试")
+    try:
+        return test_execution_manager.open_device_terminal(str(ip), payload, owner)
+    except TestExecutionLimitError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/test-execution/runs", response_model=TestExecutionRunResponse)

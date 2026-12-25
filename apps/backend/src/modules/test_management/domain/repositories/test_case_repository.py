@@ -51,8 +51,16 @@ class TestCaseRepository:
         document["owner_id"] = run.owner_id
         self._history().replace_one({"_id": run.id}, document, upsert=True)
 
-    def list_executions(self, owner_id: str, limit: int) -> list[ExecutionSummary]:
-        cursor = self._history().find({"owner_id": owner_id}, {"events": 0}).sort("created_at", -1).limit(limit)
+    def list_executions(
+        self, owner_id: str, *, exclude_ids: list[str], offset: int, limit: int
+    ) -> list[ExecutionSummary]:
+        query = {"owner_id": owner_id, "_id": {"$nin": exclude_ids}}
+        cursor = (
+            self._history().find(query, {"events": 0})
+            .sort([("created_at", -1), ("_id", -1)])
+            .skip(offset)
+            .limit(limit)
+        )
         return [ExecutionSummary(**item) for item in cursor]
 
     def get_execution(self, owner_id: str, run_id: str) -> TestExecutionRunResponse | None:

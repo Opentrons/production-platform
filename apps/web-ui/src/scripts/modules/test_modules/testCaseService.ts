@@ -178,6 +178,7 @@ export interface ExecutionSummary {
 }
 
 export interface TestExecutionRun extends ExecutionSummary {
+  device_terminal?: boolean
   event_offset: number
   terminal_ready: boolean
   waiting_node_id?: string | null
@@ -205,7 +206,10 @@ export const testCaseService = {
     api.put<TestCase>(`/test-cases/${caseId}`, payload),
   archiveCase: (caseId: string) => api.delete<TestCase>(`/test-cases/${caseId}`),
   getExecutionStatus: () => api.get<ExecutionStatusResponse>('/test-execution/status'),
-  listExecutions: () => api.get<ExecutionSummary[]>('/test-execution/runs'),
+  listExecutions: (offset: number, limit: number) =>
+    api.get<ExecutionSummary[]>('/test-execution/runs', { params: { offset, limit } }),
+  openDeviceTerminal: (ip: string, payload: { cols: number; rows: number; scan_port: number }) =>
+    api.post<TestExecutionRun>(`/robots/${encodeURIComponent(ip)}/control/terminal`, payload),
   startExecution: (payload: { case_id: string; device_ip?: string | null; mode: ExecutionMode; cols?: number; rows?: number }) =>
     api.post<TestExecutionRun>('/test-execution/runs', payload),
   getExecutionRun: (runId: string, after?: number) =>

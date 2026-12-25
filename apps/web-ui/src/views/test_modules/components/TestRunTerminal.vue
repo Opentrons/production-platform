@@ -1,12 +1,12 @@
 <template>
   <section class="run-terminal">
-    <header>
+    <header v-if="!deviceTerminal">
       <span>Robot · {{ run?.device_ip || deviceIp || '—' }}</span>
       <code :title="run?.command || command">{{ run?.command || command }}</code>
       <strong v-if="reconnecting">{{ t('testManagement.reconnecting') }}</strong>
       <strong v-else-if="run" :class="run.status">{{ status }}</strong>
     </header>
-    <div ref="host" class="screen"></div>
+    <div ref="host" class="screen" :class="{ standalone: deviceTerminal }"></div>
   </section>
 </template>
 
@@ -24,6 +24,7 @@ const props = defineProps<{
   deviceIp: string | null
   command: string
   reconnecting: boolean
+  deviceTerminal?: boolean
 }>()
 const { t } = useI18n()
 const host = ref<HTMLDivElement>()
@@ -50,7 +51,13 @@ function size() {
   return { cols: Math.min(500, terminal.cols), rows: Math.min(250, terminal.rows) }
 }
 
-defineExpose({ size })
+function sendCommand(command: string) {
+  if (!writable) return
+  terminal.focus()
+  void send(command.replace(/\r\n?|\n/g, '\r') + '\r')
+}
+
+defineExpose({ size, sendCommand })
 
 function resize() {
   if (!props.run || !writable) return
@@ -113,7 +120,7 @@ onMounted(() => {
   observer.observe(host.value!)
   terminal.onResize(resize)
   terminal.onData(send)
-  if (!props.run) terminal.writeln(t('testManagement.terminalIdle'))
+  if (!props.run && !props.deviceTerminal) terminal.writeln(t('testManagement.terminalIdle'))
   render()
 })
 
@@ -127,7 +134,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .run-terminal {
-  margin-top: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   background: #111b29;
   border-radius: 8px;
   overflow: hidden;
@@ -150,7 +159,10 @@ code {
 .running, .passed { color: #72e2bf; }
 .error, .timeout, .failed { color: #ffa39b; }
 .screen {
-  height: clamp(320px, 52vh, 800px);
-  padding: 12px;
+  min-height: 0;
+  margin: 12px;
+}
+.standalone {
+  grid-row: 1 / -1;
 }
 </style>

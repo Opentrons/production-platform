@@ -689,6 +689,11 @@ export default {
     unnamed: '未命名设备',
     info: '设备信息',
     actionMenu: '设备操作菜单',
+    terminal: {
+      open: '新建终端', shortcuts: '快捷命令', connected: '已连接', disconnected: '已断开',
+      reconnect: '重新连接', shared: '与设备控制共用，所有设备可用', send: '发送到当前终端',
+      empty: '还没有快捷命令', failed: '终端连接失败，请重试'
+    },
     enterControl: '进入设备操作',
     infoTitle: '设备信息 - {ip}',
     infoLoadFailed: '获取设备信息失败',
@@ -1734,6 +1739,7 @@ export default {
     noTypes: '还没有测试类型', caseCount: '{count} 个用例', createCase: '新建测试用例', noCases: '还没有用例',
   },
   testManagement: {
+    previousPage: '上一页', nextPage: '下一页',
     history: '运行历史', resume: '继续交互', viewOutput: '查看输出', noRuns: '暂无运行记录', currentNode: '当前节点',
     terminalIdle: '请选择 Robot，点击“运行”启动测试。', reconnecting: '正在重新连接…', truncated: '较早的输出已截断',
     saveBeforeRun: '请先保存当前用例的修改。', connecting: '连接中',

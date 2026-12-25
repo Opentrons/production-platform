@@ -90,6 +90,7 @@ class TestExecutionManager:
     MAX_OUTPUT_CHARS = 2_000_000
     SSH_CONNECT_TIMEOUT = 30
     SSH_READ_SLEEP_SECONDS = 0.05
+    TERMINAL_DISCONNECT_SECONDS = 120
 
     def __init__(self, repository: TestCaseRepository | None = None) -> None:
         self._repository = repository
@@ -98,6 +99,7 @@ class TestExecutionManager:
         self._runs: dict[str, TestExecutionRunResponse] = {}
         self._plans: dict[str, TestFlowPlan] = {}
         self._sessions: dict[str, SshRuntimeSession] = {}
+        self._terminal_contacts: dict[str, float] = {}
         self._lock = RLock()
 
     def get_status(self) -> ExecutionStatusResponse:
@@ -105,7 +107,7 @@ class TestExecutionManager:
             self._prune_completed_runs_locked()
             active_ssh_sessions = sum(1 for run in self._runs.values() if run.status in {"running", "waiting_input"})
             waiting_input_tests = sum(1 for run in self._runs.values() if run.status == "waiting_input")
-            running_tests = sum(1 for run in self._runs.values() if run.status == "running")
+            running_tests = sum(1 for run in self._runs.values() if run.status == "running" and not run.device_terminal)
             available_sessions = max(0, self.MAX_ACTIVE_SESSIONS - active_ssh_sessions)
 
         return ExecutionStatusResponse(
@@ -119,38 +121,53 @@ class TestExecutionManager:
         )
 
     def start_run(self, payload: TestExecutionStartRequest, test_case: TestCase, owner_id: str) -> TestExecutionRunResponse:
+        return self._start_session(payload, test_case, owner_id)
+
+    def open_device_terminal(self, ip: str, size: TerminalSize, owner_id: str) -> TestExecutionRunResponse:
+        payload = TestExecutionStartRequest(case_id="", device_ip=ip, mode="xterm", cols=size.cols, rows=size.rows)
+        return self._start_session(payload, None, owner_id)
+
+    def _start_session(
+        self, payload: TestExecutionStartRequest, test_case: TestCase | None, owner_id: str
+    ) -> TestExecutionRunResponse:
         if not payload.device_ip:
             raise TestExecutionSshError("请选择执行设备")
 
-        plan = self._build_plan(test_case) if payload.mode == "canvas" else None
+        plan = self._build_plan(test_case) if test_case and payload.mode == "canvas" else None
         with self._lock:
-            if any(run.device_ip == payload.device_ip and run.status in ACTIVE for run in self._runs.values()):
-                raise TestExecutionLimitError("该设备已有测试运行中，请从运行历史继续测试")
+            for active in self._runs.values():
+                if active.device_ip == payload.device_ip and active.status in ACTIVE:
+                    if active.device_terminal:
+                        raise TestExecutionLimitError("该设备已有终端连接，请先关闭原终端")
+                    raise TestExecutionLimitError("该设备已有测试运行中，请从运行历史继续测试")
             if self.get_status().available_sessions <= 0:
                 raise TestExecutionLimitError("活跃 SSH 测试连接已达到上限")
 
             run = TestExecutionRunResponse(
-                id=f"run_{uuid4().hex[:12]}",
+                id=f"run_{uuid4().hex[:12]}" if test_case else f"terminal_{uuid4().hex}",
                 case_id=payload.case_id,
-                case_name=test_case.name,
+                case_name=test_case.name if test_case else "SSH",
+                device_terminal=test_case is None,
                 owner_id=owner_id,
                 mode=payload.mode,
-                command=test_case.command,
+                command=test_case.command if test_case else "SSH",
                 device_ip=payload.device_ip,
                 status="running",
                 events=[
-                    TestExecutionEvent(type="started", message=f"执行命令: {test_case.command}"),
+                    TestExecutionEvent(type="started", message=f"执行命令: {test_case.command}" if test_case else "SSH"),
                     TestExecutionEvent(type="ssh_connecting", message=f"连接设备: {payload.device_ip}"),
                 ],
             )
             self._runs[run.id] = run
+            if run.device_terminal:
+                self._terminal_contacts[run.id] = time.monotonic()
             if plan is not None:
                 self._plans[run.id] = plan
             self._prune_completed_runs_locked()
 
         worker = Thread(
             target=self._run_ssh_worker,
-            args=(run, payload, test_case.timeout_seconds),
+            args=(run, payload, test_case.timeout_seconds if test_case else 8 * 3600),
             name=f"test-execution-{run.id}",
             daemon=True,
         )
@@ -233,25 +250,35 @@ class TestExecutionManager:
             self._complete_run_locked(run_id, run, "stopped", "用户停止测试")
             return run
 
-    def history(self, owner_id: str) -> list[ExecutionSummary]:
-        records = {}
-        if self._repository:
-            try:
-                records = {item.id: item for item in self._repository.list_executions(owner_id, self.MAX_COMPLETED_RUNS)}
-            except Exception:
-                logger.exception("Unable to load saved execution history")
+    def history(self, owner_id: str, *, offset: int = 0, limit: int = 200) -> list[ExecutionSummary]:
         with self._lock:
             self._prune_completed_runs_locked()
-            for run in self._runs.values():
-                if run.owner_id == owner_id:
-                    records[run.id] = ExecutionSummary(**run.model_dump(include=set(ExecutionSummary.model_fields)))
-        return sorted(records.values(), key=lambda item: (item.status in ACTIVE, item.created_at), reverse=True)
+            records = [
+                ExecutionSummary(**run.model_dump(include=set(ExecutionSummary.model_fields)))
+                for run in self._runs.values() if run.owner_id == owner_id and not run.device_terminal
+            ]
+        if self._repository:
+            saved_offset = max(0, offset - len(records))
+            try:
+                records.extend(self._repository.list_executions(
+                    owner_id,
+                    exclude_ids=[run.id for run in records],
+                    offset=saved_offset,
+                    limit=offset - saved_offset + limit,
+                ))
+                offset -= saved_offset
+            except Exception:
+                logger.exception("Unable to load saved execution history")
+        records.sort(key=lambda item: (item.status in ACTIVE, item.created_at, item.id), reverse=True)
+        return records[offset:offset + limit]
 
     def get_run(self, run_id: str, owner_id: str | None = None, after: int = 0) -> TestExecutionRunResponse:
         with self._lock:
             run = self._get_run(run_id)
             if owner_id is not None and run.owner_id != owner_id:
                 raise TestExecutionNotFoundError(run_id)
+            if run.device_terminal and run.status in ACTIVE:
+                self._terminal_contacts[run_id] = time.monotonic()
             skip = min(len(run.events), max(0, after - run.event_offset))
             return run.model_copy(update={"event_offset": run.event_offset + skip, "events": run.events[skip:]})
 
@@ -281,7 +308,7 @@ class TestExecutionManager:
         started_at = time.monotonic()
 
         try:
-            client = self._connect_ssh(device_ip)
+            client = self._connect_ssh(device_ip, key_only=True) if run.device_terminal else self._connect_ssh(device_ip)
             transport = client.get_transport()
             if transport is None:
                 raise TestExecutionSshError("SSH transport 未建立")
@@ -292,10 +319,6 @@ class TestExecutionManager:
                 channel.settimeout(5)
             else:
                 channel.get_pty()
-            remote_command = build_remote_test_command(
-                command,
-                setting.ROBOT_TEST_WORKING_DIRECTORY,
-            )
             session = SshRuntimeSession(
                 client=client,
                 channel=channel,
@@ -306,7 +329,10 @@ class TestExecutionManager:
                 if run.status not in ACTIVE:
                     return
                 self._sessions[run_id] = session
-            channel.exec_command(remote_command)
+            if run.device_terminal:
+                channel.invoke_shell()
+            else:
+                channel.exec_command(build_remote_test_command(command, setting.ROBOT_TEST_WORKING_DIRECTORY))
             with self._lock:
                 if run.status not in ACTIVE:
                     return
@@ -321,6 +347,9 @@ class TestExecutionManager:
                     output_buffer = self._advance_flow_from_output(run_id, run, "")
 
             while not stop_event.is_set():
+                if run.device_terminal and time.monotonic() - self._terminal_contacts.get(run_id, started_at) > self.TERMINAL_DISCONNECT_SECONDS:
+                    self._fail_run(run_id, "timeout", "终端连接已超时")
+                    break
                 if timeout_seconds > 0 and time.monotonic() - started_at > timeout_seconds:
                     self._fail_run(run_id, "timeout", f"执行超时: {timeout_seconds}s")
                     break
@@ -340,7 +369,9 @@ class TestExecutionManager:
                         if run.status in {"running", "waiting_input"}:
                             plan = self._plans.get(run_id)
                             current = plan.node_map.get(run.current_node_id or "") if plan else None
-                            if run.mode == "xterm" or (current is not None and current.kind == "end"):
+                            if run.device_terminal:
+                                self._complete_run_locked(run_id, run, "stopped", "SSH 终端已断开")
+                            elif run.mode == "xterm" or (current is not None and current.kind == "end"):
                                 status = "passed" if exit_code == 0 else "failed"
                                 self._complete_run_locked(run_id, run, status, f"流程执行完成，退出码: {exit_code}")
                             else:
@@ -362,13 +393,13 @@ class TestExecutionManager:
                     client.close()
             except Exception:
                 pass
-            if self._repository and run.status not in ACTIVE:
+            if self._repository and not run.device_terminal and run.status not in ACTIVE:
                 try:
                     self._repository.save_execution(run)
                 except Exception:
                     logger.exception("Unable to save execution %s", run_id)
 
-    def _connect_ssh(self, ip: str) -> paramiko.SSHClient:
+    def _connect_ssh(self, ip: str, *, key_only: bool = False) -> paramiko.SSHClient:
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:
@@ -376,12 +407,17 @@ class TestExecutionManager:
                 ip,
                 username="root",
                 key_filename=setting.ROBOT_KEY_PATH,
+                allow_agent=not key_only,
+                look_for_keys=not key_only,
                 timeout=self.SSH_CONNECT_TIMEOUT,
                 banner_timeout=self.SSH_CONNECT_TIMEOUT,
                 auth_timeout=self.SSH_CONNECT_TIMEOUT,
             )
             return client
         except Exception as key_exc:
+            if key_only:
+                client.close()
+                raise TestExecutionSshError("设备 SSH 连接失败，请检查连接和密钥") from key_exc
             try:
                 client.connect(
                     ip,
@@ -551,6 +587,7 @@ class TestExecutionManager:
     ) -> None:
         run.status = status  # type: ignore[assignment]
         run.terminal_ready = False
+        self._terminal_contacts.pop(run_id, None)
         run.waiting_node_id = None
         run.waiting_input_kind = None
         run.waiting_options = []
@@ -625,7 +662,7 @@ class TestExecutionManager:
         remove_ids = {
             run.id
             for run in completed_runs
-            if run.updated_at < cutoff
+            if run.updated_at < cutoff or (run.device_terminal and run.updated_at < utc_now() - timedelta(minutes=2))
         }
         remaining_completed = [
             run for run in completed_runs
