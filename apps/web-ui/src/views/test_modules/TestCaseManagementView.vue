@@ -77,6 +77,7 @@
           </div>
         </div>
         <div class="head-actions">
+          <el-button :icon="Clock" @click="historyVisible = true">{{ t('testManagement.history') }}</el-button>
           <el-tooltip :content="t('testManagement.save')" placement="bottom">
             <el-button
               :icon="Check"
@@ -161,10 +162,14 @@
 
           <section class="flow-section">
             <div class="section-title">
-              <span>{{ t('testManagement.canvas') }}</span>
+              <el-radio-group v-model="mode" size="small" :disabled="canStopExecution || starting" @change="resetFlowPreview">
+                <el-radio-button value="xterm">Xterm</el-radio-button>
+                <el-radio-button value="canvas">{{ t('testManagement.canvas') }}</el-radio-button>
+              </el-radio-group>
               <div class="flow-actions">
                 <el-select
                   v-model="selectedDeviceIp"
+                  :disabled="canStopExecution || starting"
                   class="device-select"
                   :placeholder="t('testManagement.selectDevice')"
                   clearable
@@ -193,11 +198,13 @@
                     @click="refreshDeviceList"
                   />
                 </el-tooltip>
-                <el-checkbox v-model="isPreviewMode">{{ t('testManagement.preview') }}</el-checkbox>
-                <el-tooltip :content="t('testManagement.runLogs')" placement="bottom">
-                  <el-button :icon="Document" circle size="small" @click="logDialogVisible = true" />
-                </el-tooltip>
-                <el-button :icon="Plus" @click="addNode">{{ t('testManagement.node') }}</el-button>
+                <template v-if="mode === 'canvas'">
+                  <el-checkbox v-model="isPreviewMode" :disabled="canStopExecution || starting">{{ t('testManagement.preview') }}</el-checkbox>
+                  <el-tooltip :content="t('testManagement.runLogs')" placement="bottom">
+                    <el-button :icon="Document" circle size="small" @click="logDialogVisible = true" />
+                  </el-tooltip>
+                  <el-button :icon="Plus" @click="addNode">{{ t('testManagement.node') }}</el-button>
+                </template>
                 <el-button
                   v-if="canStopExecution"
                   :icon="Close"
@@ -211,14 +218,23 @@
                   v-else
                   :icon="VideoPlay"
                   type="primary"
-                  :loading="isFlowPreviewRunning"
+                  :loading="isFlowPreviewRunning || starting"
                   @click="runFlowPreview"
                 >
                   {{ t('testManagement.run') }}
                 </el-button>
               </div>
             </div>
-            <div class="node-canvas">
+            <TestRunTerminal
+              v-if="mode === 'xterm'"
+              :key="activeExecutionRun?.id || selectedCase.id"
+              ref="terminal"
+              :run="activeExecutionRun"
+              :device-ip="selectedDeviceIp"
+              :command="caseDraft.command"
+              :reconnecting="reconnecting"
+            />
+            <div v-else class="node-canvas">
               <div
                 ref="canvasSurfaceRef"
                 class="node-canvas-surface"
@@ -385,7 +401,7 @@
           </section>
         </div>
 
-        <aside v-if="selectedNode && !isNodeDrawerPinnedClosed" class="node-drawer">
+        <aside v-if="mode === 'canvas' && selectedNode && !isNodeDrawerPinnedClosed" class="node-drawer">
           <section class="status-block">
             <div class="block-title">
               <span>{{ t('testManagement.nodeProperties') }}</span>
@@ -486,9 +502,18 @@
       </section>
 
       <section v-else class="empty-editor">
-        <el-empty :description="t('testManagement.selectCase')" />
+        <el-empty :description="t('testManagement.selectCase')">
+          <el-button :icon="Clock" @click="historyVisible = true">{{ t('testManagement.history') }}</el-button>
+        </el-empty>
       </section>
     </main>
+
+    <TestRunHistory
+      v-if="historyVisible"
+      :busy="openingHistory || starting"
+      @close="historyVisible = false"
+      @open="openExecution"
+    />
 
     <footer class="test-footer">
       <span>SSH</span>
@@ -600,12 +625,15 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppLocale } from '@/i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, Close, Delete, Document, EditPen, Plus, Refresh, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
+import { Check, Clock, Close, Delete, Document, EditPen, Plus, Refresh, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
 import { type RobotInfo } from '@/scripts/api'
 import TestCaseTree from '@/views/test_modules/components/TestCaseTree.vue'
+import TestRunTerminal from './components/TestRunTerminal.vue'
+import TestRunHistory from './components/TestRunHistory.vue'
 import { useRobotScanStore } from '@/scripts/stores/robotScan'
 import {
   testCaseService,
+  type ExecutionMode,
   type ExecutionStatusResponse,
   type TestCase,
   type TestCaseEdge,
@@ -638,6 +666,12 @@ const saving = ref(false)
 const archiving = ref(false)
 const refreshingDevices = ref(false)
 const stoppingExecution = ref(false)
+const mode = ref<ExecutionMode>('xterm')
+const terminal = ref<InstanceType<typeof TestRunTerminal>>()
+const historyVisible = ref(false)
+const openingHistory = ref(false)
+const starting = ref(false)
+const reconnecting = ref(false)
 const logDialogVisible = ref(false)
 const treeWidth = ref(320)
 const productDialogVisible = ref(false)
@@ -667,7 +701,8 @@ const executionLogs = ref<ExecutionLogEntry[]>([])
 const syncedRunEventKeys = ref<Set<string>>(new Set())
 const logPanelRef = ref<HTMLElement | null>(null)
 let flowPreviewTimer: ReturnType<typeof window.setTimeout> | null = null
-let executionPollTimer: ReturnType<typeof window.setInterval> | null = null
+let executionPollTimer: number | null = null
+let executionGeneration = 0
 
 type ExecutionLogEntry = {
   id: string
@@ -697,7 +732,6 @@ const initialCaseId = computed(() => {
 })
 
 const canStopExecution = computed(() => {
-  if (isPreviewMode.value) return false
   return activeExecutionRun.value?.status === 'running' || activeExecutionRun.value?.status === 'waiting_input'
 })
 
@@ -1211,6 +1245,7 @@ function resetFlowPreview() {
     flowPreviewTimer = null
   }
   stopExecutionPolling()
+  reconnecting.value = false
   runningNodeId.value = null
   completedNodeIds.value = []
   isFlowPreviewRunning.value = false
@@ -1223,18 +1258,19 @@ function resetFlowPreview() {
 }
 
 function stopExecutionPolling() {
+  executionGeneration++
   if (executionPollTimer) {
-    window.clearInterval(executionPollTimer)
+    window.clearTimeout(executionPollTimer)
     executionPollTimer = null
   }
 }
 
 async function runFlowPreview() {
-  if (caseDraft.nodes.length === 0) return
-  if (!isPreviewMode.value) {
+  if (mode.value === 'xterm' || !isPreviewMode.value) {
     await runBackendExecution()
     return
   }
+  if (caseDraft.nodes.length === 0) return
 
   const previewNodes = resolveFlowPreviewNodes()
   if (previewNodes.length === 0) return
@@ -1251,35 +1287,65 @@ async function runFlowPreview() {
 }
 
 async function runBackendExecution() {
-  if (!selectedCase.value) return
-  if (!isPreviewMode.value && !selectedDeviceIp.value) {
+  if (!selectedCase.value || starting.value || canStopExecution.value) return
+  if (hasCaseChanges.value) {
+    ElMessage.warning(t('testManagement.saveBeforeRun'))
+    return
+  }
+  if (!selectedDeviceIp.value) {
     ElMessage.warning(t('testManagement.messages.chooseDevice'))
     return
   }
   isCaseInfoCollapsed.value = true
   resetFlowPreview()
-  executionLogs.value = []
-  appendExecutionLog('info', t('testManagement.log.executionStarted'))
-  appendExecutionLog('info', t('testManagement.log.command', { command: caseDraft.command || '-' }))
-  appendExecutionLog('info', t('testManagement.log.target', { ip: selectedDeviceIp.value || '-' }))
-  runtimeFlowNodes.value = resolveFlowPreviewNodes()
-  runtimeStepIndex.value = 0
-  isFlowPreviewRunning.value = true
-
+  const generation = executionGeneration
+  starting.value = true
   try {
     const response = await testCaseService.startExecution({
       case_id: selectedCase.value.id,
-      device_ip: selectedDeviceIp.value
+      device_ip: selectedDeviceIp.value,
+      mode: mode.value,
+      ...terminal.value?.size()
     })
-    activeExecutionRun.value = response.data
-    applyBackendRunState(response.data)
-    startExecutionPolling(response.data.id)
-    await refreshExecutionStatus()
+    if (generation === executionGeneration) attachExecution(response.data)
   } catch (error) {
-    console.error(error)
-    resetFlowPreview()
-    ElMessage.error(t('testManagement.messages.runStartFailed'))
+    ElMessage.error(normalizeTestManagementError(error) || t('testManagement.messages.runStartFailed'))
+  } finally {
+    starting.value = false
   }
+}
+
+async function openExecution(id: string) {
+  if (hasCaseChanges.value) {
+    ElMessage.warning(t('testManagement.saveBeforeRun'))
+    return
+  }
+  openingHistory.value = true
+  try {
+    const { data: run } = await testCaseService.getExecutionRun(id)
+    const { data: testCase } = await testCaseService.getCase(run.case_id)
+    selectedCase.value = testCase
+    syncCaseDraft(testCase)
+    if (run.device_ip) ensureDeviceInList(run.device_ip)
+    selectedDeviceIp.value = run.device_ip ?? null
+    historyVisible.value = false
+    isCaseInfoCollapsed.value = true
+    attachExecution(run)
+    logDialogVisible.value = run.mode === 'canvas' && isTerminalExecutionStatus(run.status)
+  } catch (error) {
+    ElMessage.error(normalizeTestManagementError(error))
+  } finally {
+    openingHistory.value = false
+  }
+}
+
+function attachExecution(run: TestExecutionRun) {
+  mode.value = run.mode
+  if (run.mode === 'canvas') isPreviewMode.value = false
+  clearExecutionLogs()
+  applyBackendRunState(run)
+  if (!isTerminalExecutionStatus(run.status)) startExecutionPolling(run.id)
+  void refreshExecutionStatus()
 }
 
 async function runNextFlowStep() {
@@ -1329,27 +1395,42 @@ function cloneInputOptions(options: TestCaseInputOption[]) {
 
 function startExecutionPolling(runId: string) {
   stopExecutionPolling()
-  executionPollTimer = window.setInterval(() => {
-    void pollExecutionRun(runId)
-  }, 800)
+  void pollExecutionRun(runId)
 }
 
 async function pollExecutionRun(runId = activeExecutionRun.value?.id) {
-  if (!runId) return
+  const previous = activeExecutionRun.value
+  if (!runId || !previous || previous.id !== runId) return
+  const generation = executionGeneration
+  const after = previous.mode === 'xterm' ? previous.event_offset + previous.events.length : undefined
   try {
-    const response = await testCaseService.getExecutionRun(runId)
-    activeExecutionRun.value = response.data
+    const response = await testCaseService.getExecutionRun(runId, after)
+    if (generation !== executionGeneration) return
+    reconnecting.value = false
     applyBackendRunState(response.data)
-    await refreshExecutionStatus()
-  } catch (error) {
-    console.error(error)
-    stopExecutionPolling()
-    isFlowPreviewRunning.value = false
-    ElMessage.error(t('testManagement.messages.syncFailed'))
+    if (response.data.status !== previous.status) void refreshExecutionStatus()
+  } catch (error: any) {
+    if (generation !== executionGeneration) return
+    if ([403, 404].includes(error?.response?.status)) {
+      resetFlowPreview()
+      ElMessage.error(t('testManagement.messages.syncFailed'))
+      return
+    }
+    if (!reconnecting.value) ElMessage.warning(t('testManagement.reconnecting'))
+    reconnecting.value = true
+  }
+  if (generation === executionGeneration) {
+    const delay = reconnecting.value ? 1500 : previous.mode === 'xterm' ? 30 : 800
+    executionPollTimer = window.setTimeout(() => void pollExecutionRun(runId), delay)
   }
 }
 
 function applyBackendRunState(run: TestExecutionRun) {
+  activeExecutionRun.value = run
+  if (run.mode === 'xterm') {
+    if (isTerminalExecutionStatus(run.status)) stopExecutionPolling()
+    return
+  }
   syncRunLogs(run)
   const nodeMap = new Map(caseDraft.nodes.map((node) => [node.id, node]))
   const currentNode = run.current_node_id ? nodeMap.get(run.current_node_id) : null
@@ -1400,17 +1481,15 @@ async function submitRuntimeInput(value: string) {
         node_id: node.id,
         value
       })
-      activeExecutionRun.value = response.data
-      syncRunLogs(response.data)
+      if (activeExecutionRun.value?.id !== run.id) return
+      stopExecutionPolling()
+      applyBackendRunState(response.data)
+      if (!isTerminalExecutionStatus(response.data.status)) startExecutionPolling(run.id)
+      return
     }
     appendExecutionLog('input', t('testManagement.log.userInput', { value: value || t('testManagement.log.emptyValue') }))
     waitingInputNode.value = null
     runtimeInputValue.value = ''
-    if (!isPreviewMode.value) {
-      await refreshExecutionStatus()
-      await pollExecutionRun()
-      return
-    }
     completeRuntimeNode(node)
     runtimeStepIndex.value += 1
     await runNextFlowStep()
@@ -1428,7 +1507,7 @@ async function stopActiveExecution() {
   try {
     appendExecutionLog('warn', t('testManagement.log.stopping'))
     const response = await testCaseService.stopExecution(run.id)
-    activeExecutionRun.value = response.data
+    if (activeExecutionRun.value?.id !== run.id) return
     applyBackendRunState(response.data)
     await refreshExecutionStatus()
     ElMessage.success(t('testManagement.messages.stopped'))
@@ -1992,6 +2071,11 @@ onBeforeUnmount(() => {
 .flow-actions {
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+
+.flow-actions, .flow-section .section-title {
+  flex-wrap: wrap;
   gap: 8px;
 }
 

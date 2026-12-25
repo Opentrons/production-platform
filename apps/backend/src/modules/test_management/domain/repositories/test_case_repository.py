@@ -10,9 +10,11 @@ from modules.test_management.domain.config import (
     TEST_CASE_DB_NAME,
 )
 from modules.test_management.domain.models.domain import (
+    ExecutionSummary,
     TestCase,
     TestCaseCreate,
     TestCaseUpdate,
+    TestExecutionRunResponse,
     TestProduct,
     TestProductCreate,
     TestType,
@@ -35,6 +37,27 @@ class TestCaseRepository:
 
     def __init__(self) -> None:
         self._indexes_ready = False
+        self._history_index_ready = False
+
+    def _history(self):
+        collection = self._database()["test_execution_history"]
+        if not self._history_index_ready:
+            collection.create_index([("owner_id", 1), ("created_at", -1)])
+            self._history_index_ready = True
+        return collection
+
+    def save_execution(self, run: TestExecutionRunResponse) -> None:
+        document = run.model_dump(mode="json", exclude={"events": {"__all__": {"value"}}})
+        document["owner_id"] = run.owner_id
+        self._history().replace_one({"_id": run.id}, document, upsert=True)
+
+    def list_executions(self, owner_id: str, limit: int) -> list[ExecutionSummary]:
+        cursor = self._history().find({"owner_id": owner_id}, {"events": 0}).sort("created_at", -1).limit(limit)
+        return [ExecutionSummary(**item) for item in cursor]
+
+    def get_execution(self, owner_id: str, run_id: str) -> TestExecutionRunResponse | None:
+        document = self._history().find_one({"_id": run_id, "owner_id": owner_id})
+        return TestExecutionRunResponse(**document) if document else None
 
     def _database(self):
         if mongodb.client is None and not mongodb.connect():

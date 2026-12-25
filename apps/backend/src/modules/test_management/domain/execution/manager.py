@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import codecs
+import logging
 import re
 import shlex
 import socket
@@ -15,6 +17,9 @@ import paramiko
 import core.config as setting
 from modules.test_management.domain.models.domain import (
     ExecutionStatusResponse,
+    ExecutionSummary,
+    TerminalInput,
+    TerminalSize,
     TestCase,
     TestCaseNode,
     TestExecutionCompleteRequest,
@@ -24,6 +29,11 @@ from modules.test_management.domain.models.domain import (
     TestExecutionStartRequest,
     TestExecutionWaitingInputRequest,
 )
+from modules.test_management.domain.repositories import TestCaseRepository, test_case_repository
+
+
+logger = logging.getLogger(__name__)
+ACTIVE = {"running", "waiting_input"}
 
 
 def utc_now() -> datetime:
@@ -77,11 +87,12 @@ class TestExecutionManager:
     MAX_COMPLETED_RUNS = 200
     COMPLETED_RUN_RETENTION_HOURS = 24
     MAX_EVENTS_PER_RUN = 1000
-    MAX_SSH_OUTPUT_EVENT_CHARS = 12000
+    MAX_OUTPUT_CHARS = 2_000_000
     SSH_CONNECT_TIMEOUT = 30
     SSH_READ_SLEEP_SECONDS = 0.05
 
-    def __init__(self) -> None:
+    def __init__(self, repository: TestCaseRepository | None = None) -> None:
+        self._repository = repository
         self.observer_clients = 0
         self.queued_tests = 0
         self._runs: dict[str, TestExecutionRunResponse] = {}
@@ -107,12 +118,14 @@ class TestExecutionManager:
             available_sessions=available_sessions,
         )
 
-    def start_run(self, payload: TestExecutionStartRequest, test_case: TestCase) -> TestExecutionRunResponse:
+    def start_run(self, payload: TestExecutionStartRequest, test_case: TestCase, owner_id: str) -> TestExecutionRunResponse:
         if not payload.device_ip:
             raise TestExecutionSshError("请选择执行设备")
 
-        plan = self._build_plan(test_case)
+        plan = self._build_plan(test_case) if payload.mode == "canvas" else None
         with self._lock:
+            if any(run.device_ip == payload.device_ip and run.status in ACTIVE for run in self._runs.values()):
+                raise TestExecutionLimitError("该设备已有测试运行中，请从运行历史继续测试")
             if self.get_status().available_sessions <= 0:
                 raise TestExecutionLimitError("活跃 SSH 测试连接已达到上限")
 
@@ -120,6 +133,8 @@ class TestExecutionManager:
                 id=f"run_{uuid4().hex[:12]}",
                 case_id=payload.case_id,
                 case_name=test_case.name,
+                owner_id=owner_id,
+                mode=payload.mode,
                 command=test_case.command,
                 device_ip=payload.device_ip,
                 status="running",
@@ -129,12 +144,13 @@ class TestExecutionManager:
                 ],
             )
             self._runs[run.id] = run
-            self._plans[run.id] = plan
+            if plan is not None:
+                self._plans[run.id] = plan
             self._prune_completed_runs_locked()
 
         worker = Thread(
             target=self._run_ssh_worker,
-            args=(run.id, payload.device_ip, test_case.command, test_case.timeout_seconds),
+            args=(run, payload, test_case.timeout_seconds),
             name=f"test-execution-{run.id}",
             daemon=True,
         )
@@ -152,6 +168,8 @@ class TestExecutionManager:
             run = self._get_run(run_id)
             run.status = "waiting_input"
             run.current_node_id = payload.node_id
+            node = self._plans[run_id].node_map.get(payload.node_id)
+            run.current_node_name = node.name if node else payload.node_id
             run.waiting_node_id = payload.node_id
             run.waiting_input_kind = payload.input_kind
             run.waiting_options = payload.input_options
@@ -215,11 +233,48 @@ class TestExecutionManager:
             self._complete_run_locked(run_id, run, "stopped", "用户停止测试")
             return run
 
-    def get_run(self, run_id: str) -> TestExecutionRunResponse:
+    def history(self, owner_id: str) -> list[ExecutionSummary]:
+        records = {}
+        if self._repository:
+            try:
+                records = {item.id: item for item in self._repository.list_executions(owner_id, self.MAX_COMPLETED_RUNS)}
+            except Exception:
+                logger.exception("Unable to load saved execution history")
         with self._lock:
-            return self._get_run(run_id)
+            self._prune_completed_runs_locked()
+            for run in self._runs.values():
+                if run.owner_id == owner_id:
+                    records[run.id] = ExecutionSummary(**run.model_dump(include=set(ExecutionSummary.model_fields)))
+        return sorted(records.values(), key=lambda item: (item.status in ACTIVE, item.created_at), reverse=True)
 
-    def _run_ssh_worker(self, run_id: str, device_ip: str, command: str, timeout_seconds: int) -> None:
+    def get_run(self, run_id: str, owner_id: str | None = None, after: int = 0) -> TestExecutionRunResponse:
+        with self._lock:
+            run = self._get_run(run_id)
+            if owner_id is not None and run.owner_id != owner_id:
+                raise TestExecutionNotFoundError(run_id)
+            skip = min(len(run.events), max(0, after - run.event_offset))
+            return run.model_copy(update={"event_offset": run.event_offset + skip, "events": run.events[skip:]})
+
+    def saved_run(self, run_id: str, owner_id: str) -> TestExecutionRunResponse | None:
+        return self._repository.get_execution(owner_id, run_id) if self._repository else None
+
+    def terminal_io(self, run_id: str, payload: TerminalInput | TerminalSize) -> None:
+        with self._lock:
+            run = self._get_run(run_id)
+            session = self._sessions.get(run_id)
+            if run.mode != "xterm" or not run.terminal_ready or not session or run.status not in ACTIVE:
+                raise TestExecutionStateError("终端未连接或测试已结束")
+        try:
+            if isinstance(payload, TerminalInput):
+                session.channel.sendall(payload.data.encode("utf-8"))
+            else:
+                session.channel.resize_pty(width=payload.cols, height=payload.rows)
+        except Exception as exc:
+            raise TestExecutionStateError("SSH 终端通信失败") from exc
+
+    def _run_ssh_worker(self, run: TestExecutionRunResponse, payload: TestExecutionStartRequest, timeout_seconds: int) -> None:
+        run_id, device_ip, command = run.id, run.device_ip or "", run.command
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         client: paramiko.SSHClient | None = None
         channel: paramiko.Channel | None = None
         stop_event = threading.Event()
@@ -232,13 +287,15 @@ class TestExecutionManager:
                 raise TestExecutionSshError("SSH transport 未建立")
 
             channel = transport.open_session(timeout=self.SSH_CONNECT_TIMEOUT)
-            channel.get_pty()
+            if run.mode == "xterm":
+                channel.get_pty(term="xterm-256color", width=payload.cols, height=payload.rows)
+                channel.settimeout(5)
+            else:
+                channel.get_pty()
             remote_command = build_remote_test_command(
                 command,
                 setting.ROBOT_TEST_WORKING_DIRECTORY,
             )
-            channel.exec_command(remote_command)
-
             session = SshRuntimeSession(
                 client=client,
                 channel=channel,
@@ -246,19 +303,29 @@ class TestExecutionManager:
                 worker=threading.current_thread(),
             )
             with self._lock:
+                if run.status not in ACTIVE:
+                    return
                 self._sessions[run_id] = session
-                run = self._get_run(run_id)
+            channel.exec_command(remote_command)
+            with self._lock:
+                if run.status not in ACTIVE:
+                    return
                 run.events.append(TestExecutionEvent(type="ssh_connected", message=f"SSH 已连接: {device_ip}"))
                 run.events.append(TestExecutionEvent(type="command_started", message=command))
-                self._mark_node_running(run, self._plans[run_id].nodes[0].id)
-                output_buffer = self._advance_flow_from_output(run_id, run, "")
+                output_buffer = ""
+                if run.mode == "xterm":
+                    run.terminal_ready = True
+                    run.updated_at = utc_now()
+                else:
+                    self._mark_node_running(run, self._plans[run_id].nodes[0].id)
+                    output_buffer = self._advance_flow_from_output(run_id, run, "")
 
             while not stop_event.is_set():
                 if timeout_seconds > 0 and time.monotonic() - started_at > timeout_seconds:
                     self._fail_run(run_id, "timeout", f"执行超时: {timeout_seconds}s")
                     break
 
-                output_buffer = self._read_available_output(run_id, channel, output_buffer)
+                output_buffer = self._read_available_output(run_id, channel, output_buffer, decoder)
 
                 with self._lock:
                     run = self._get_run(run_id)
@@ -266,14 +333,14 @@ class TestExecutionManager:
                         break
 
                 if channel.exit_status_ready():
-                    output_buffer = self._read_available_output(run_id, channel, output_buffer)
+                    self._read_available_output(run_id, channel, output_buffer, decoder, final=True)
                     exit_code = channel.recv_exit_status()
                     with self._lock:
                         run = self._get_run(run_id)
                         if run.status in {"running", "waiting_input"}:
-                            plan = self._plans[run_id]
-                            current = plan.node_map.get(run.current_node_id or "")
-                            if current is not None and current.kind == "end":
+                            plan = self._plans.get(run_id)
+                            current = plan.node_map.get(run.current_node_id or "") if plan else None
+                            if run.mode == "xterm" or (current is not None and current.kind == "end"):
                                 status = "passed" if exit_code == 0 else "failed"
                                 self._complete_run_locked(run_id, run, status, f"流程执行完成，退出码: {exit_code}")
                             else:
@@ -295,6 +362,11 @@ class TestExecutionManager:
                     client.close()
             except Exception:
                 pass
+            if self._repository and run.status not in ACTIVE:
+                try:
+                    self._repository.save_execution(run)
+                except Exception:
+                    logger.exception("Unable to save execution %s", run_id)
 
     def _connect_ssh(self, ip: str) -> paramiko.SSHClient:
         client = paramiko.SSHClient()
@@ -329,25 +401,26 @@ class TestExecutionManager:
         run_id: str,
         channel: paramiko.Channel,
         output_buffer: str,
+        decoder: codecs.IncrementalDecoder,
+        final: bool = False,
     ) -> str:
         chunks: list[bytes] = []
-        while channel.recv_ready():
+        while channel.recv_ready() and (final or len(chunks) < 32):
             chunks.append(channel.recv(4096))
-        while channel.recv_stderr_ready():
+        while channel.recv_stderr_ready() and (final or len(chunks) < 64):
             chunks.append(channel.recv_stderr(4096))
 
-        if not chunks:
+        text = decoder.decode(b"".join(chunks), final=final)
+        if not text:
             return output_buffer
-
-        text = b"".join(chunks).decode("utf-8", errors="replace")
-        if len(text) > self.MAX_SSH_OUTPUT_EVENT_CHARS:
-            text = text[-self.MAX_SSH_OUTPUT_EVENT_CHARS:]
         with self._lock:
             run = self._get_run(run_id)
-            run.events.append(TestExecutionEvent(type="ssh_output", message=text))
+            if run.status not in ACTIVE:
+                return output_buffer
+            run.events.append(TestExecutionEvent(type="ssh_output", message=text[-self.MAX_OUTPUT_CHARS:]))
             self._trim_run_events(run)
             run.updated_at = utc_now()
-            if run.status == "running":
+            if run.mode == "canvas" and run.status == "running":
                 output_buffer = self._advance_flow_from_output(run_id, run, output_buffer + text)
         return output_buffer
 
@@ -461,6 +534,8 @@ class TestExecutionManager:
     def _mark_node_running(self, run: TestExecutionRunResponse, node_id: str) -> None:
         run.status = "running"
         run.current_node_id = node_id
+        node = self._plans[run.id].node_map.get(node_id)
+        run.current_node_name = node.name if node else node_id
         run.waiting_node_id = None
         run.waiting_input_kind = None
         run.waiting_options = []
@@ -475,6 +550,7 @@ class TestExecutionManager:
         message: str,
     ) -> None:
         run.status = status  # type: ignore[assignment]
+        run.terminal_ready = False
         run.waiting_node_id = None
         run.waiting_input_kind = None
         run.waiting_options = []
@@ -530,8 +606,13 @@ class TestExecutionManager:
                 pass
 
     def _trim_run_events(self, run: TestExecutionRunResponse) -> None:
-        if len(run.events) > self.MAX_EVENTS_PER_RUN:
-            run.events = run.events[-self.MAX_EVENTS_PER_RUN:]
+        count = 0
+        for index in range(len(run.events) - 1, -1, -1):
+            count += len(run.events[index].message or "")
+            if count > self.MAX_OUTPUT_CHARS or len(run.events) - index > self.MAX_EVENTS_PER_RUN:
+                run.event_offset += index + 1
+                run.events = run.events[index + 1:]
+                break
 
     def _prune_completed_runs_locked(self) -> None:
         completed_statuses = {"passed", "failed", "error", "timeout", "stopped"}
@@ -565,4 +646,4 @@ class TestExecutionManager:
         return run
 
 
-test_execution_manager = TestExecutionManager()
+test_execution_manager = TestExecutionManager(test_case_repository)

@@ -171,9 +171,24 @@ class ExecutionStatusResponse(BaseModel):
     available_sessions: int = 20
 
 
+ExecutionMode = Literal["canvas", "xterm"]
+
+
 class TestExecutionStartRequest(BaseModel):
     case_id: str
     device_ip: str | None = None
+    mode: ExecutionMode = "canvas"
+    cols: int = Field(default=100, ge=2, le=500)
+    rows: int = Field(default=30, ge=1, le=250)
+
+
+class TerminalInput(BaseModel):
+    data: str = Field(min_length=1, max_length=16384)
+
+
+class TerminalSize(BaseModel):
+    cols: int = Field(ge=2, le=500)
+    rows: int = Field(ge=1, le=250)
 
 
 class TestExecutionWaitingInputRequest(BaseModel):
@@ -205,17 +220,25 @@ class TestExecutionEvent(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
-class TestExecutionRunResponse(BaseModel):
+class ExecutionSummary(BaseModel):
     id: str
     case_id: str
     case_name: str
     command: str
+    mode: ExecutionMode = "canvas"
     status: TestExecutionStatus
     device_ip: str | None = None
     current_node_id: str | None = None
+    current_node_name: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class TestExecutionRunResponse(ExecutionSummary):
+    owner_id: str = Field(default="", exclude=True)
+    terminal_ready: bool = False
+    event_offset: int = 0
     waiting_node_id: str | None = None
     waiting_input_kind: TestInputKind | None = None
     waiting_options: list[TestCaseInputOption] = Field(default_factory=list)
     events: list[TestExecutionEvent] = Field(default_factory=list)
-    created_at: datetime = Field(default_factory=utc_now)
-    updated_at: datetime = Field(default_factory=utc_now)

@@ -1734,6 +1734,10 @@ export default {
     noTypes: '还没有测试类型', caseCount: '{count} 个用例', createCase: '新建测试用例', noCases: '还没有用例',
   },
   testManagement: {
+    history: '运行历史', resume: '继续交互', viewOutput: '查看输出', noRuns: '暂无运行记录', currentNode: '当前节点',
+    terminalIdle: '请选择 Robot，点击“运行”启动测试。', reconnecting: '正在重新连接…', truncated: '较早的输出已截断',
+    saveBeforeRun: '请先保存当前用例的修改。', connecting: '连接中',
+    runStatus: { created: '已创建', running: '运行中', waiting_input: '等待输入', passed: '通过', failed: '失败', stopped: '已停止', error: '异常', timeout: '超时' },
     resizeTree: '调整测试管理树宽度', loadFailed: '测试管理数据加载失败：{error}', deviceScanFailed: '设备扫描失败：{error}', retryScan: '重试扫描',
     metrics: { runs: '运行', success: '成功', failed: '失败', timeout: '超时' }, save: '保存', archive: '归档', refresh: '刷新',
     expandInfo: '展开用例信息', collapseInfo: '折叠用例信息', caseInfo: '用例信息', unsaved: '未保存', caseName: '用例名称',

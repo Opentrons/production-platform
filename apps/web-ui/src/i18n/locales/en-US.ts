@@ -1734,6 +1734,10 @@ export default {
     noTypes: 'No test types', caseCount: '{count} cases', createCase: 'Create Test Case', noCases: 'No cases',
   },
   testManagement: {
+    history: 'Run History', resume: 'Resume', viewOutput: 'View Output', noRuns: 'No test runs yet', currentNode: 'Current node',
+    terminalIdle: 'Select a Robot and click Run to start the test.', reconnecting: 'Reconnecting…', truncated: 'Earlier output was truncated',
+    saveBeforeRun: 'Save your changes to the current case first.', connecting: 'Connecting',
+    runStatus: { created: 'Created', running: 'Running', waiting_input: 'Waiting for input', passed: 'Passed', failed: 'Failed', stopped: 'Stopped', error: 'Error', timeout: 'Timeout' },
     resizeTree: 'Resize test management tree', loadFailed: 'Unable to load test management data: {error}', deviceScanFailed: 'Device scan failed: {error}', retryScan: 'Retry Scan',
     metrics: { runs: 'Runs', success: 'Passed', failed: 'Failed', timeout: 'Timeout' }, save: 'Save', archive: 'Archive', refresh: 'Refresh',
     expandInfo: 'Expand case information', collapseInfo: 'Collapse case information', caseInfo: 'Case Information', unsaved: 'Unsaved', caseName: 'Case Name',
