@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from bson import ObjectId
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.testclient import TestClient
+import mongomock
 import pytest
 import requests
 
@@ -75,26 +76,8 @@ class MemoryCursor(list):
 
 
 def test_development_cannot_claim_production_uploads_or_notifications(monkeypatch, tmp_path) -> None:
-    class QueueCollection(MemoryUploadRecordCollection):
-        def find(self, query=None):
-            def matches(record):
-                for key, expected in (query or {}).items():
-                    actual = record.get(key)
-                    if not isinstance(expected, dict):
-                        if actual != expected:
-                            return False
-                    else:
-                        if "$in" in expected and actual not in expected["$in"]:
-                            return False
-                        if "$ne" in expected and actual == expected["$ne"]:
-                            return False
-                        if "$lte" in expected and (actual is None or actual > expected["$lte"]):
-                            return False
-                return True
-
-            return MemoryCursor([record for record in self.documents.values() if matches(record)])
-
-    production, development = QueueCollection(), QueueCollection()
+    queues = mongomock.MongoClient().queues
+    production, development = queues.production, queues.development
     mongo = MongoDB()
     mongo.client = {
         "ProductionsMessage": {upload_records.setting.DATA_UPLOAD_RECORD_COLLECTION: production},
@@ -124,8 +107,9 @@ def test_development_cannot_claim_production_uploads_or_notifications(monkeypatc
     assert upload_records.claim_due_upload_notification("dev-worker") is None
     assert upload_records.recover_expired_upload_leases() == 0
     assert upload_records.recover_expired_upload_notifications() == 0
-    assert production.documents[production_id]["status"] == "queued"
-    assert production.documents[production_id]["notification_status"] == "queued"
+    record = production.find_one({"_id": ObjectId(production_id)})
+    assert record["status"] == "queued"
+    assert record["notification_status"] == "queued"
 
     development_id = enqueue()
     assert str(upload_records.claim_due_upload_record("dev-worker")["_id"]) == development_id
@@ -246,6 +230,129 @@ def test_notification_failure_does_not_change_upload_status(monkeypatch) -> None
     record = upload_records.get_upload_record(record_id)
     assert record["status"] == "success"
     assert record["notification_status"] == "queued"
+
+
+def test_unfinished_file_is_hidden_and_excluded_from_success_rate(monkeypatch) -> None:
+    collection = MemoryUploadRecordCollection()
+    monkeypatch.setattr(upload_records, "get_upload_record_collection", lambda: collection)
+    monkeypatch.setattr(upload_records.setting, "use_sqlite_persistence", lambda: True)
+
+    success_id = upload_records.create_upload_record(None, csv_name="finished.csv")
+    upload_records.finish_upload_record(
+        success_id,
+        upload_success=True,
+        database_success=True,
+        slack_success=None,
+    )
+    unfinished_id = upload_records.create_upload_record(None, csv_name="partial.csv")
+    upload_records.finish_upload_record(
+        unfinished_id,
+        upload_success=False,
+        database_success=False,
+        slack_success=None,
+        error="File is not finished: /tmp/partial.csv",
+        failure_stage="parse_csv",
+        failure_code="file_not_finished",
+    )
+
+    unfinished = collection.documents[unfinished_id]
+    assert unfinished["status"] == "not_finished"
+    assert upload_records.is_unfinished_file(unfinished["error"])
+    records = upload_records.get_upload_records(page=1, page_size=20)
+    stats = upload_records.get_upload_record_stats()
+    assert [item["_id"] for item in records["records"]] == [success_id]
+    assert stats["total"] == 1
+    assert stats["finished"] == 1
+    assert stats["success"] == 1
+    assert stats["failed"] == 0
+    assert stats["success_rate"] == 100.0
+
+
+@pytest.mark.parametrize("sqlite", [False, True])
+def test_rate_counts_upload_outcome_and_ignores_unfinished_history(monkeypatch, sqlite) -> None:
+    collection = mongomock.MongoClient().db.records
+    monkeypatch.setattr(upload_records, "get_upload_record_collection", lambda: collection)
+    monkeypatch.setattr(upload_records.setting, "use_sqlite_persistence", lambda: sqlite)
+    error = "File is not finished: /tmp/partial.csv"
+    visible = [
+        {"status": "success", "result": {"test_result": "FAIL"}},
+        {"status": "failed", "upload_success": True, "database_success": False},
+        {"status": "failed", "upload_success": False, "error": "Drive unavailable"},
+        {"status": "running", "upload_success": True, "updated_at": datetime.now()},
+    ]
+    hidden = [
+        {"status": "not_finished"},
+        {"status": "failed", "error": error},
+        {"status": "failed", "error_detail": error},
+        {"status": "failed", "result": {"error": error}},
+        {"status": "failed", "upload_result": {"error": error}},
+    ]
+    collection.insert_many([dict(row, file_desc={"model": "P50M"}) for row in visible])
+    collection.insert_many([dict(row, file_desc={"model": "Partial"}) for row in hidden])
+
+    page = upload_records.get_upload_records(page=1, page_size=2)
+    assert page["total"] == 4
+    assert len(page["records"]) == 2
+    assert upload_records.get_upload_records(page=1, page_size=10, status="failed")["total"] == 2
+    assert upload_records.get_upload_record_filter_options()["models"] == ["P50M"]
+    stats = upload_records.get_upload_record_stats()
+    assert len(stats["products"]) == 1
+    for summary in (stats, stats["products"][0]):
+        assert (summary["total"], summary["finished"], summary["running"]) == (4, 3, 1)
+        assert (summary["success"], summary["failed"], summary["success_rate"]) == (2, 1, 66.7)
+
+
+def test_unfinished_worker_sends_notice_and_stops_client_polling(monkeypatch) -> None:
+    collection = MemoryUploadRecordCollection()
+    monkeypatch.setattr(upload_records, "get_upload_record_collection", lambda: collection)
+    monkeypatch.setattr(upload_records.setting, "use_sqlite_persistence", lambda: True)
+    error = "File is not finished: /tmp/partial.csv"
+    handler = SimpleNamespace(
+        init_upload_handler=lambda: None,
+        update_data_to_google_drive=lambda *args, **kwargs: {"finished": False, "error": error},
+    )
+    monkeypatch.setattr(upload_service, "UploadData", lambda: handler)
+    notices = []
+    monkeypatch.setattr(upload_service, "save_message", notices.append)
+    record_id = upload_records.create_upload_record(None, csv_name="partial.csv")
+    response = upload_service._upload_data_unlocked(
+        "/tmp/partial.csv", upload_record_id=record_id, retry_managed=True,
+    )
+    assert response["status"] == "not_finished"
+    assert len(notices) == 1
+    assert notices[0]["title"] == "File is not finished"
+    assert notices[0]["content"] == error
+    monkeypatch.setattr(data_center_client, "get_upload_record_status", upload_records.get_upload_record)
+    result = data_center_client.wait_for_upload_record(record_id, timeout=1)
+    assert result["success"] is False
+    assert result["error"] == error
+    assert result["notification_status"] == "skipped"
+
+
+def test_unfinished_file_does_not_queue_slack_notification(monkeypatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(upload_service, "save_upload_message", lambda *args, **kwargs: calls.append("message"))
+    monkeypatch.setattr(
+        upload_service.upload_record_service,
+        "queue_upload_notification",
+        lambda *args, **kwargs: calls.append("slack"),
+    )
+    monkeypatch.setattr(
+        upload_service.upload_record_service,
+        "finish_upload_record",
+        lambda *args, **kwargs: True,
+    )
+
+    upload_service.finish_failed_upload(
+        "record-id",
+        csv_path="/tmp/partial.csv",
+        upload_success=False,
+        database_success=False,
+        result=None,
+        error_message="File is not finished: /tmp/partial.csv",
+    )
+
+    assert calls == ["message"]
 
 
 def test_expired_upload_at_attempt_limit_fails_and_queues_notification(monkeypatch, tmp_path: Path) -> None:

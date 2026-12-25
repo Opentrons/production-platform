@@ -68,7 +68,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useMessageStore } from '@/scripts/stores/message'
+import { isUnfinishedUpload, useMessageStore } from '@/scripts/stores/message'
 import { ArrowLeft, Loading } from '@element-plus/icons-vue'
 import { useAppLocale } from '@/i18n'
 
@@ -90,10 +90,12 @@ const isErrorMessage = (message: any) => {
 }
 
 const messageDotClass = (message: any) => {
+  if (isUnfinishedUpload(message)) return 'notice-dot'
   return isErrorMessage(message) ? 'error-dot' : 'success-dot'
 }
 
 const formatTitle = (message: any) => {
+  if (isUnfinishedUpload(message)) return t('messages.titles.uploadNotFinished')
   if (message?.title === 'Upload Successful') return t('messages.titles.uploadSuccessful')
   if (message?.title === 'Upload Failed') return t('messages.titles.uploadFailed')
   return message?.title || t('messages.list.untitled')
@@ -233,6 +235,10 @@ onMounted(async () => {
   height: 8px;
   flex: 0 0 8px;
   border-radius: 50%;
+}
+
+.notice-dot {
+  background-color: var(--el-color-info);
 }
 
 .success-dot {

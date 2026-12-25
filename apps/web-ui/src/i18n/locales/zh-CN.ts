@@ -605,6 +605,7 @@ export default {
     titles: {
       uploadSuccessful: '数据上传成功',
       uploadFailed: '数据上传失败',
+      uploadNotFinished: '文件尚未完成，已跳过上传',
     },
   },
   devices: {
@@ -1779,7 +1780,7 @@ export default {
     title: '数据上传', runningTasks: '{count} 个任务进行中', manualUpload: '手动上传', product: '产品',
     rangeSeparator: '至', startDate: '开始日期', endDate: '结束日期', searchPlaceholder: '条码 / SN / 文件名', reset: '重置',
     loadFailed: '上传数据加载失败：{error}', totalSuccessRate: '总成功率', completedCount: '{success} / {finished} 已完成',
-    highestProduct: '最高成功率产品', lowestProduct: '最低成功率产品', uploadStatus: '上传状态', averageDuration: '平均上传耗时',
+    highestProduct: '最高成功率产品', lowestProduct: '最低成功率产品', uploadStatus: '成功率', averageDuration: '平均上传耗时',
     totalRecords: '上传记录共 {count} 条', autoRefreshing: '自动刷新中', loading: '正在加载上传数据...', empty: '暂无上传记录', open: '打开', retryAttempts: '尝试次数',
     columns: { startedAt: '请求开始', status: '状态', file: '文件', upload: '上传', database: '写库', finishedAt: '请求结束', duration: '耗时', sheet: '单表', masterSheet: '总表', rawData: '原数据', error: '错误' },
     failureStage: '失败阶段', failureStages: { request_transport: '请求传输', request_validation: '请求校验', prepare_request: '准备请求', health_check: '健康检查', robot_data_pull: 'Robot 数据拉取', save_files: '保存上传文件', package_source: '源文件打包', file_integrity: '文件完整性校验', queue: '持久化队列', initializing: '初始化上传服务', initialize_google: '初始化 Google Drive', parse_csv: 'CSV 解析', resolve_config: '解析上传配置', google_drive: 'Google Drive / Sheets', prepare_spreadsheet: '创建或复用单表', write_spreadsheet: '写入 CSV 到单表', read_summary: '读取测试汇总', move_spreadsheet: '归档单表', upload_raw_data: '上传原始数据', database: '数据库写入', workflow: '组合测试流程', unit_tracker: 'Unit Tracker', parallelism: '平行度测试总表', slack_notification: 'Slack 通知', request_processing: '服务端处理', worker_interrupted: '后台任务中断', upload: '数据上传' },
@@ -1791,7 +1792,7 @@ export default {
     zStageFixture: 'Z轴工装', robotBarcode: 'Robot条码', zStageBarcode: 'Z轴条码', zStageScanFailed: 'Z轴 CSV 扫描失败：{error}', csvFound: '已找到 {count} 个 CSV', noMatchingCsv: '没有匹配的 CSV',
     chooseZStageCsv: '选择或拖拽 Z轴 CSV 文件', chooseRobotParallelismCsv: '选择或拖拽 Robot 平行度 CSV 文件', pipetteOpticalPending: '移液器光学上传待配置', submitUpload: '提交上传', uploadSelected: '上传选中文件', previewCsv: '预览', previewTitle: '预览 {name}', previewLoading: '正在加载 CSV...', previewEmpty: 'CSV 内容为空', previewTruncated: '文件较大，仅预览前 {count} 行',
     localFile: '本地文件', onlineRobot: '在线 Robot', fixtureSearch: '工装搜索', localCsv: '本地 CSV',
-    status: { all: '全部', queued: '排队中', uploading: '上传中', retrying: '重试中', success: '成功', pending: '待上传' },
+    status: { all: '全部', queued: '排队中', uploading: '上传中', retrying: '重试中', success: '成功', failed: '失败', pending: '待上传' },
     folderConfirmBody: '系统会将本次上传 CSV 所在的服务器临时目录打包成 .zip 一起上传；如果打包后的 .zip 超过 10MB，系统会停止上传。',
     folderConfirmTitle: '确认上传文件夹', continueUpload: '继续上传',
     messages: {

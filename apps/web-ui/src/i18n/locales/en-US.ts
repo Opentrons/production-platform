@@ -605,6 +605,7 @@ export default {
     titles: {
       uploadSuccessful: 'Data upload succeeded',
       uploadFailed: 'Data upload failed',
+      uploadNotFinished: 'File not finished — upload skipped',
     },
   },
   devices: {
@@ -1779,7 +1780,7 @@ export default {
     title: 'Data Upload', runningTasks: '{count} tasks in progress', manualUpload: 'Manual Upload', product: 'Product',
     rangeSeparator: 'to', startDate: 'Start Date', endDate: 'End Date', searchPlaceholder: 'Barcode / SN / file name', reset: 'Reset',
     loadFailed: 'Unable to load upload data: {error}', totalSuccessRate: 'Overall Success Rate', completedCount: '{success} / {finished} completed',
-    highestProduct: 'Highest-Success Product', lowestProduct: 'Lowest-Success Product', uploadStatus: 'Upload Status', averageDuration: 'Average Upload Time',
+    highestProduct: 'Highest-Success Product', lowestProduct: 'Lowest-Success Product', uploadStatus: 'Success Rate', averageDuration: 'Average Upload Time',
     totalRecords: '{count} upload records', autoRefreshing: 'Auto-refreshing', loading: 'Loading upload records...', empty: 'No upload records', open: 'Open', retryAttempts: 'Attempts',
     columns: { startedAt: 'Request Started', status: 'Status', file: 'File', upload: 'Upload', database: 'Database', finishedAt: 'Request Finished', duration: 'Duration', sheet: 'Product Sheet', masterSheet: 'Master Sheet', rawData: 'Raw Data', error: 'Error' },
     failureStage: 'Failure Stage', failureStages: { request_transport: 'Request transport', request_validation: 'Request validation', prepare_request: 'Prepare request', health_check: 'Health check', robot_data_pull: 'Robot data pull', save_files: 'Save uploaded files', package_source: 'Package source files', file_integrity: 'File integrity', queue: 'Persistent queue', initializing: 'Initialize upload service', initialize_google: 'Initialize Google Drive', parse_csv: 'Parse CSV', resolve_config: 'Resolve upload configuration', google_drive: 'Google Drive / Sheets', prepare_spreadsheet: 'Create or reuse spreadsheet', write_spreadsheet: 'Write CSV to spreadsheet', read_summary: 'Read test summary', move_spreadsheet: 'Archive spreadsheet', upload_raw_data: 'Upload raw data', database: 'Database write', workflow: 'Combined workflow', unit_tracker: 'Unit Tracker', parallelism: 'Parallelism master sheet', slack_notification: 'Slack notification', request_processing: 'Server processing', worker_interrupted: 'Worker interrupted', upload: 'Upload' },
@@ -1791,7 +1792,7 @@ export default {
     zStageFixture: 'Z-axis Fixture', robotBarcode: 'Robot Barcode', zStageBarcode: 'Z-axis Barcode', zStageScanFailed: 'Unable to scan Z-axis CSVs: {error}', csvFound: '{count} CSV files found', noMatchingCsv: 'No matching CSV files',
     chooseZStageCsv: 'Select or drag a Z-axis CSV file', chooseRobotParallelismCsv: 'Select or drag a Robot parallelism CSV file', pipetteOpticalPending: 'Pipette optical upload is not configured', submitUpload: 'Submit Upload', uploadSelected: 'Upload Selected Files', previewCsv: 'Preview', previewTitle: 'Preview {name}', previewLoading: 'Loading CSV...', previewEmpty: 'The CSV file is empty', previewTruncated: 'The file is large; showing the first {count} rows',
     localFile: 'Local File', onlineRobot: 'Online Robot', fixtureSearch: 'Fixture Search', localCsv: 'Local CSV',
-    status: { all: 'All', queued: 'Queued', uploading: 'Uploading', retrying: 'Retrying', success: 'Succeeded', pending: 'Pending' },
+    status: { all: 'All', queued: 'Queued', uploading: 'Uploading', retrying: 'Retrying', success: 'Succeeded', failed: 'Failed', pending: 'Pending' },
     folderConfirmBody: 'The server temporary directory containing this CSV will be packaged as a .zip and uploaded. The upload stops if the .zip exceeds 10 MB.',
     folderConfirmTitle: 'Upload Folder?', continueUpload: 'Continue Upload',
     messages: {
