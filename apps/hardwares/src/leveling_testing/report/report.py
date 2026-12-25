@@ -66,6 +66,10 @@ class LevelingCSV:
         self.__slot_pass_results: list[bool] = []
         self.__final_status = "RUNNING"
 
+    @property
+    def final_status(self) -> str:
+        return self.__final_status
+
     def create_csv_path(self):
         try:
             os.makedirs(self.saving_path, exist_ok=True)

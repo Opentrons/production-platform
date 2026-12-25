@@ -11,6 +11,7 @@ The `productions-hardwares` application contains the production hardware executa
 - `src/modules_testing`: module diagnostics
 - `src/resources`: packaged specifications, keys, and sounds
 - `src/tools`: manual manufacturing utilities
+- `raspberry_pi`: Raspberry Pi USB fixture drivers, leveling entry point, and deployment commands
 
 ```bash
 uv run --package productions-hardwares productions-hardwares
@@ -35,3 +36,15 @@ uv run --package productions-hardwares productions-hardwares jog \
 
 Jog controls are `W/A/S/D` for X/Y, `I/K` for Z, `-/+` for step size, and
 `Q` or Enter to return. The single-key reader supports Windows and macOS.
+
+## Raspberry Pi 平行度测试
+
+树莓派通过 USB 连接下位机，通过网络控制 OT3。上传代码：
+
+```bash
+cd apps/hardwares
+make raspberry-pi-upload PI_HOST=pi@raspberrypi.local
+make raspberry-pi-code PI_HOST=pi@raspberrypi.local
+```
+
+克隆工装首次接入使用 `make raspberry-pi-init PI_HOST=opentrons@新树莓派IP`，生成并登记新配对码。普通更新用 `raspberry-pi-upload` 保留原码。更多参数见 [树莓派部署说明](raspberry_pi/README.md)。

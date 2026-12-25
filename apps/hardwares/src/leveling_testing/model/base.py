@@ -12,7 +12,7 @@ from typing import Callable, Any
 from devices.laser_stj_10_m0 import LaserSensor
 from opentonrs_api.hardware_control.hardware_control import HardwareControl
 from leveling_testing.report.report import LevelingCSV
-from leveling_testing.simulation import SimulatedHardwareControl, SimulatedMaintenanceApi
+from leveling_testing.simulation import SimulatedHardwareControl, SimulatedLaserSensor, SimulatedMaintenanceApi
 from leveling_testing.errors import FixtureNotFoundError, SensorReadError
 from leveling_testing.retry import retry_hardware_action, SENSOR_EXCEPTIONS
 from leveling_testing.fixture.reader import Reader
@@ -41,6 +41,8 @@ class LevelingBase(ABC):
     def update_slot_config(self, test_name: TestNameLeveling, mount: Mount, slot_name: SlotName, direction: Direction):
         slot_config = get_slot_config(test_name, mount, slot_name, direction)
         self.slot_config = slot_config
+        if isinstance(self.laser, SimulatedLaserSensor):
+            self.laser.reference_channel = next(iter(slot_config.channel.values()), 0)
 
     def build_report(self, csv_name:str, script_dir:str, test_name:TestNameLeveling):
         self.report = LevelingCSV(

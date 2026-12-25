@@ -12,6 +12,8 @@ from core.config import (
     use_sqlite_persistence,
 )
 from core.database import mongodb
+from api.routers.parallelism import monitor_history
+from modules import parallelism_history
 from core.google.proxy_manager import google_proxy_manager
 from core.logging import get_logger
 from core.runtime_mode import (
@@ -114,6 +116,9 @@ async def lifespan(_: FastAPI):
     configure_supplementary_material_repository()
     configure_workflow_repository()
     business_persistence_available = mongo_available or use_sqlite_persistence()
+    history_task = None
+    if business_persistence_available:
+        await asyncio.to_thread(parallelism_history.initialize)
 
     if mongo_available:
         fail_interrupted_diagnostic_log_downloads()
@@ -158,8 +163,13 @@ async def lifespan(_: FastAPI):
         pipette_monitor().start()
         pmi_automation().start()
         automation().start()
+        if business_persistence_available:
+            history_task = asyncio.create_task(monitor_history())
         yield
     finally:
+        if history_task:
+            history_task.cancel()
+            await asyncio.gather(history_task, return_exceptions=True)
         pipette_monitor().stop()
         pmi_monitor().stop()
         pmi_automation().stop()

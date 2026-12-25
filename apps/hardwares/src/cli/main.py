@@ -23,6 +23,8 @@ ENTRY_TEST_CHOICES = (
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from parallelism.client import TESTS
+
     parser = argparse.ArgumentParser(
         prog="productions-hardwares",
         description="Production hardware tests for OT3/Flex workflows.",
@@ -47,6 +49,16 @@ def build_parser() -> argparse.ArgumentParser:
         default="menu",
         help="leveling test to run without opening the interactive menu",
     )
+
+    parallelism = subparsers.add_parser("parallelism", help="discover and control Raspberry Pi parallelism controllers")
+    parallelism.add_argument("--discover", action="store_true", help="discover controllers on the production subnet")
+    parallelism.add_argument("--network", default="192.168.6.0/24", help="IPv4 subnet for discovery")
+    parallelism.add_argument("--device-ip", default=None, help="controller IP address")
+    parallelism.add_argument("--robot-ip", default=None, help="OT3 IP address")
+    parallelism.add_argument("--robot-sn", default="", help="OT3 serial number")
+    parallelism.add_argument("--test", choices=TESTS)
+    parallelism.add_argument("--operator-name", default="")
+    parallelism.add_argument("--max-attempts", type=int, choices=(1, 2, 3), default=3)
     leveling.add_argument(
         "--script-dir",
         default=".",
@@ -150,6 +162,35 @@ async def dispatch(args: argparse.Namespace) -> None:
             mount=Mount(mount_value),
             simulate=simulate,
         )
+        return
+
+    if command == "parallelism":
+        from parallelism.client import ParallelismClient
+        from parallelism.discovery import discover_parallelism_devices
+
+        if args.discover or not args.device_ip:
+            for device in discover_parallelism_devices(args.network):
+                print(f"{device.ip}\t{device.model}\t{device.device_id}\t{','.join(device.capabilities)}")
+            return
+        client = ParallelismClient(args.device_ip, api_key=os.getenv("PARALLELISM_API_KEY", ""))
+        if not args.robot_ip or not args.test:
+            raise ValueError("--robot-ip and --test are required to start a test")
+
+        def adjust_screw(difference: float) -> bool:
+            print(f"Right C2: {difference:.3f} mm (target <= 0.030 mm)")
+            return difference <= 0.03 and confirm("Confirm C2 adjustment and resume motion?", default=False)
+
+        job = client.start_leveling(
+            robot_ip=args.robot_ip, robot_sn=args.robot_sn, test=args.test,
+            operator_name=args.operator_name, max_attempts=args.max_attempts,
+        )
+        print(f"Job: {job.job_id}")
+        try:
+            result = client.wait_for_job(job.job_id, on_adjustment=adjust_screw)
+        except KeyboardInterrupt:
+            client.cancel(job.job_id)
+            raise
+        print(result.result)
         return
 
     raise ValueError(f"Unknown command: {command}")
