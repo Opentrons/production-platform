@@ -104,7 +104,7 @@
             <span class="status" :class="{ live: running && !disconnected }">{{ tr(job?.status ?? 'idle') }}</span>
             <label class="push"><input type="checkbox" v-model="follow" /> {{ tr('follow') }}</label>
           </header>
-          <div class="console" role="log" ref="terminal">
+          <div class="console" role="log" ref="terminal" @scroll="handleTerminalScroll">
             <div v-if="!lines.length && !job" class="muted">{{ tr('empty') }}</div>
             <div v-if="job" class="meta">{{ device?.alias ? device.alias + ' · ' : '' }}{{ address }} · {{ job.job_id }}</div>
             <div v-if="job?.result" class="meta">{{ job.result.robot_ip }} · {{ job.result.robot_sn }} · {{ job.result.operator_name }}</div>
@@ -116,6 +116,8 @@
           <footer v-if="running">
             <span v-if="disconnected" class="alert">{{ tr('lost') }}</span>
             <el-button v-if="disconnected" size="small" @click="poll()" :disabled="busy">{{ tr('refreshState') }}</el-button>
+            <el-button v-if="job?.status === 'paused'" size="small" type="primary" plain :disabled="busy" @click="control('resume')">{{ tr('continue') }}</el-button>
+            <el-button v-else-if="job?.status === 'running'" size="small" type="warning" plain :disabled="busy" @click="control('pause')">{{ tr('pause') }}</el-button>
             <el-button class="push" size="small" type="danger" plain :disabled="busy || job?.status === 'cancelling'" @click="control('cancel')">{{ tr('stop') }}</el-button>
           </footer>
         </section>
@@ -367,7 +369,7 @@ async function start() {
   }
 }
 
-async function control(action: 'confirm' | 'cancel') {
+async function control(action: 'confirm' | 'cancel' | 'pause' | 'resume') {
   if (!job.value || busy.value) return
   busy.value = true
   generation++
@@ -376,7 +378,7 @@ async function control(action: 'confirm' | 'cancel') {
     if (action === 'cancel') await ElMessageBox.confirm(tr('cancelPrompt'), tr('stop'), { type: 'warning' })
     if (disposed) return
     const next = await parallelism.job(address.value, job.value.job_id, action)
-    log(tr(action === 'cancel' ? 'cancelSent' : 'confirmSent'))
+    log(tr(action === 'cancel' ? 'cancelSent' : action === 'pause' ? 'pauseSent' : action === 'resume' ? 'continueSent' : 'confirmSent'))
     update(next)
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') problem.value = errorText(error)
@@ -390,6 +392,12 @@ watch([job, follow], async () => {
   await nextTick()
   if (terminal.value && follow.value) terminal.value.scrollTop = terminal.value.scrollHeight
 })
+
+function handleTerminalScroll() {
+  if (!terminal.value) return
+  const distanceFromBottom = terminal.value.scrollHeight - terminal.value.scrollTop - terminal.value.clientHeight
+  if (distanceFromBottom > 24) follow.value = false
+}
 onMounted(() => {
   void discover()
   void scan.loadCachedScan().catch(() => scan.loadFromCache())

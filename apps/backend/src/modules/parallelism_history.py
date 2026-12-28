@@ -14,7 +14,7 @@ from modules.uploads.handler.uploaders.robot_parallelism import PARALLELISM_TARG
 
 COLLECTION = "parallelism_history"
 POINTS = {"z_leveling_test": 13, "ch8_leveling_test": 4, "ch96_leveling_test": 10, "gripper_leveling_test": 3}
-ACTIVE = {"queued", "running", "waiting_adjustment", "cancelling"}
+ACTIVE = {"queued", "running", "waiting_adjustment", "paused", "cancelling"}
 UPLOAD_LOCK = Lock()
 
 

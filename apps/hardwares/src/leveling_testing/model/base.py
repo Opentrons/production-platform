@@ -275,8 +275,8 @@ class LevelingBase(ABC):
         :return:
         """
         with_compensation = "With Compensation" if with_compensation else ""
-        rows = [("Slot", self.slot_config.slot_name.name), ("Difference", str(difference))]
-        rows.extend((key.upper(), str(round(value, 3))) for key, value in result.items())
+        rows = [("Slot", self.slot_config.slot_name.name), ("Difference", f"{difference:.3f}")]
+        rows.extend((key.upper(), f"{value:.3f}") for key, value in result.items())
         ui.section(f"Reading Result {with_compensation}".strip())
         ui.run_summary(rows)
 

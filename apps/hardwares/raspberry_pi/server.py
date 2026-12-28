@@ -21,7 +21,7 @@ from .leveling import run_test
 
 
 PROFILES = {"z_leveling_test": 13, "ch8_leveling_test": 4, "ch96_leveling_test": 10, "gripper_leveling_test": 3}
-ACTIVE = {"queued", "running", "waiting_adjustment", "cancelling"}
+ACTIVE = {"queued", "running", "waiting_adjustment", "paused", "cancelling"}
 
 
 class Start(BaseModel):
@@ -37,7 +37,10 @@ class Job:
     def __init__(self, request: Start, simulate: bool):
         self.request = request
         self.cancelled = threading.Event()
+        self.pause_requested = threading.Event()
+        self.resume_event = threading.Event()
         self.confirmed = False
+        self.pause_logged = False
         self.lock = threading.RLock()
         self.deadline = time.monotonic() + 1800
         self.result = dict(request.model_dump(mode="json"), simulated=simulate, measurements=[], logs=[])
@@ -62,17 +65,33 @@ class Job:
             raise RuntimeError("Cancelled")
         if time.monotonic() >= self.deadline:
             raise TimeoutError("Test timed out")
+        if self.pause_requested.is_set():
+            with self.lock:
+                self.data["status"] = "paused"
+                if not self.pause_logged:
+                    self.log("Test paused at a safe checkpoint")
+                    self.pause_logged = True
+            while self.pause_requested.is_set():
+                if self.cancelled.is_set():
+                    raise RuntimeError("Cancelled")
+                if time.monotonic() >= self.deadline:
+                    raise TimeoutError("Test timed out")
+                self.resume_event.wait(0.2)
+            with self.lock:
+                self.data["status"] = "running"
+                self.pause_logged = False
+                self.log("Test resumed")
 
     def progress(self, slot, attempt):
+        self.check()
         with self.lock:
-            self.check()
             self.data.update(point_index=len(self.result["measurements"]), attempt=attempt)
             self.log(f"{slot.mount.value} / {slot.slot_name.name} · attempt {attempt}")
 
     def adjust(self, difference):
+        self.check()
         with self.lock:
-            self.check()
-            self.result["adjustment_diff_mm"] = difference
+            self.result["adjustment_diff_mm"] = round(difference, 3)
             if self.confirmed and difference <= 0.03:
                 self.data["status"] = "running"
                 return True
@@ -83,6 +102,9 @@ class Job:
     def measure(self, slot, attempt, difference, spec, values):
         with self.lock:
             passed = difference <= spec
+            difference = round(difference, 3)
+            spec = round(spec, 3)
+            values = {key: round(value, 3) for key, value in values.items()}
             self.log(f"{slot.slot_name.name} · Δ {difference:.3f} / {spec:.3f} mm")
             if passed or attempt >= self.request.max_attempts:
                 self.result["measurements"].append({
@@ -93,8 +115,8 @@ class Job:
 
     def execute(self, ports):
         try:
+            self.check()
             with self.lock:
-                self.check()
                 self.data["status"] = "running"
                 self.log("Simulation" if self.result["simulated"] else "Checking USB fixtures")
             status = asyncio.run(run_test(
@@ -102,8 +124,8 @@ class Job:
                 self.request.robot_sn, self.request.operator_name, ports, Path.cwd(),
                 self.result["simulated"], job=self,
             ))
+            self.check()
             with self.lock:
-                self.check()
                 points = self.result["measurements"]
                 if len(points) != self.data["total_points"]:
                     raise RuntimeError("Incomplete measurements")
@@ -232,7 +254,28 @@ def create_app(simulate=False, ports=None):
             if job.data["status"] not in ACTIVE:
                 raise HTTPException(409, "Job finished")
             job.cancelled.set()
+            job.resume_event.set()
             job.data["status"] = "cancelling"
+            return job.snapshot()
+
+    @app.post("/api/v1/leveling/jobs/{job_id}/pause", dependencies=[Depends(authorize)])
+    def pause(job: Job = Depends(find)):
+        with job.lock:
+            if job.data["status"] not in {"queued", "running"}:
+                raise HTTPException(409, "Job cannot be paused in its current state")
+            job.pause_requested.set()
+            job.resume_event.clear()
+            job.data["status"] = "paused"
+            return job.snapshot()
+
+    @app.post("/api/v1/leveling/jobs/{job_id}/resume", dependencies=[Depends(authorize)])
+    def resume(job: Job = Depends(find)):
+        with job.lock:
+            if job.data["status"] != "paused":
+                raise HTTPException(409, "Job is not paused")
+            job.pause_requested.clear()
+            job.resume_event.set()
+            job.data["status"] = "running"
             return job.snapshot()
 
     @app.post("/api/v1/leveling/jobs/{job_id}/confirm")

@@ -8,8 +8,8 @@ export const profiles = {
   gripper_leveling_test: 'Gripper',
 }
 export type Profile = keyof typeof profiles
-export type Status = 'queued' | 'running' | 'waiting_adjustment' | 'cancelling' | 'cancelled' | 'succeeded' | 'failed'
-export const active = (status?: string) => ['queued', 'running', 'waiting_adjustment', 'cancelling'].includes(status ?? '')
+export type Status = 'queued' | 'running' | 'waiting_adjustment' | 'paused' | 'cancelling' | 'cancelled' | 'succeeded' | 'failed'
+export const active = (status?: string) => ['queued', 'running', 'waiting_adjustment', 'paused', 'cancelling'].includes(status ?? '')
 
 export interface Controller {
   ip: string
@@ -117,7 +117,7 @@ export const parallelism = {
     const { ip, device_id, simulated, config_code } = controller
     return (await client.post<Job>(`/parallelism/${ip}/jobs`, { ...params, device_id, simulated, config_code })).data
   },
-  async job(ip: string, id: string, action?: 'cancel' | 'confirm') {
+  async job(ip: string, id: string, action?: 'cancel' | 'confirm' | 'pause' | 'resume') {
     const path = `/parallelism/${ip}/jobs/${encodeURIComponent(id)}`
     return (action ? await client.post<Job>(`${path}/${action}`) : await client.get<Job>(path)).data
   },

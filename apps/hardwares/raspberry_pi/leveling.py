@@ -2,7 +2,8 @@ from pathlib import Path
 import time
 
 from leveling_testing.fixture.reader import Reader
-from leveling_testing.type import Direction, Mount, SlotName
+from leveling_testing.type import Direction, Mount, SlotName, TestNameLeveling
+from leveling_testing.config import get_slot_config
 
 from leveling_testing.leveling_8ch_pipette import CH8_Leveling
 from leveling_testing.leveling_96ch_pipette import CH96_Leveling
@@ -69,6 +70,40 @@ class PiFixtures:
         super().show_result(result, difference, with_compensation)
         if self.job and with_compensation:
             self.job.measure(self.slot_config, self.attempt, difference, self.spec, result)
+
+    def apply_compensation(self):
+        values, difference = super().apply_compensation()
+        values = {key: round(value, 3) for key, value in values.items()}
+        self.laser_result.update(values)
+        return values, round(difference, 3)
+
+    async def cleanup(self):
+        try:
+            await self.move_to_unload_position()
+        except Exception as exc:
+            from cli.interface import ui
+            ui.warning(ui.bilingual(f"Unload position failed: {exc}", "移动到拆卸位置失败"))
+        if self.maintenance_api is not None and self.maintenance_api.run_id is not None:
+            try:
+                await self.maintenance_api.delete_run()
+            except Exception as exc:
+                from cli.interface import ui
+                ui.warning(ui.bilingual(f"Maintenance run cleanup failed: {exc}", "清理 maintenance run 失败"))
+        try:
+            self.release_laser()
+        except Exception as exc:
+            from cli.interface import ui
+            ui.warning(ui.bilingual(f"Laser cleanup failed: {exc}", "清理激光传感器失败"))
+
+    async def move_to_unload_position(self):
+        await self.home()
+        unload_config = get_slot_config(TestNameLeveling.Z_Leveling, Mount.RIGHT, SlotName.C2, Direction.Z)
+        safe_point = unload_config.point.replace({"z": self.z_position})
+        await self._hardware(
+            "move right to C2 safe Z",
+            lambda: self.maintenance_api.move_to(safe_point._asdict(), Mount.RIGHT),
+        )
+        self.current_point = safe_point
 
 
 class ZStage(PiFixtures, Z_Leveling):

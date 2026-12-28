@@ -240,7 +240,7 @@ async def forward(address: IPv4Address, path: str, method: str, run: RunRequest 
                     or device["config_code"] != run.config_code
                     or run.test not in device["capabilities"]):
                 raise HTTPException(409, "Controller changed, refresh devices")
-            if device["job_status"] in ("running", "queued", "waiting_adjustment", "cancelling"):
+            if device["job_status"] in ("running", "queued", "waiting_adjustment", "paused", "cancelling"):
                 raise HTTPException(409, "Controller busy")
             await asyncio.to_thread(history.collection)
         try:
@@ -263,7 +263,7 @@ async def forward(address: IPv4Address, path: str, method: str, run: RunRequest 
             raise HTTPException(code, "Controller rejected request")
         if (not isinstance(payload, dict) or not isinstance(payload.get("job_id"), str)
                 or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", payload["job_id"])
-                or payload.get("status") not in ("queued", "running", "waiting_adjustment", "cancelling",
+                or payload.get("status") not in ("queued", "running", "waiting_adjustment", "paused", "cancelling",
                                                  "cancelled", "succeeded", "failed")
                 or (not run and payload["job_id"] != path.split("/")[1])):
             raise HTTPException(502, "Invalid controller response")
@@ -308,7 +308,8 @@ async def status(address: IPv4Address, job_id: str):
 
 
 @router.post("/{address}/jobs/{job_id}/{action}")
-async def control(address: IPv4Address, job_id: str, action: Literal["cancel", "confirm"]):
+async def control(address: IPv4Address, job_id: str,
+                  action: Literal["cancel", "confirm", "pause", "resume"]):
     if not re.fullmatch(r"[A-Za-z0-9-]{1,64}", job_id):
         raise HTTPException(422, "Invalid job ID")
     return await forward(address, f"jobs/{job_id}/{action}", "POST")

@@ -103,3 +103,31 @@ def test_adjustment_and_cancellation(client, monkeypatch):
     finally:
         release.set()
     assert finish(client, path)["status"] == "cancelled"
+
+
+def test_pause_and_resume_at_controller_checkpoint(client, monkeypatch):
+    ready = Event()
+    release = Event()
+
+    async def pauseable(*args, job):
+        ready.set()
+        job.check()
+        release.wait(5)
+        job.check()
+
+    monkeypatch.setattr(server, "run_test", pauseable)
+    response = client.post(RUN, json=dict(BODY, test="ch8_leveling_test"))
+    job_id = response.json()["job_id"]
+    path = "/api/v1/leveling/jobs/" + job_id
+    assert ready.wait(2)
+    paused = client.post(path + "/pause")
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "paused"
+    resumed = client.post(path + "/resume")
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "running"
+    release.set()
+    try:
+        assert finish(client, path)["status"] == "failed"
+    finally:
+        release.set()
