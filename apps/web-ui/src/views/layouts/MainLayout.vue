@@ -148,7 +148,10 @@ const allMenuItems = computed(() => [
     id: 'menu-devices',
     name: t('layout.nav.devices'),
     icon: Monitor,
-    path: '/devices'
+    children: [
+      { id: 'menu-device-list', name: t('layout.nav.deviceList'), icon: Monitor, path: '/devices' },
+      { id: 'menu-device-software', name: t('layout.nav.software'), icon: UploadFilled, path: '/devices/software' },
+    ]
   },
   {
     id: 'menu-test-cases',
@@ -207,7 +210,8 @@ const menuItems = computed(() => {
 
 const activeMenu = computed(() => {
   const path = route.path
-  if (path === '/devices' || path === '/devices/control') return 'menu-devices'
+  if (path === '/devices/software') return 'menu-device-software'
+  if (path === '/devices' || path.startsWith('/devices/')) return 'menu-device-list'
   if (path === '/test-cases') return 'menu-terminal-tests'
   if (path === '/test-cases/protocol' || path.startsWith('/test-cases/protocol/')) return 'menu-protocol-tests'
   if (path === '/data/uploads') return 'menu-data-uploads'
