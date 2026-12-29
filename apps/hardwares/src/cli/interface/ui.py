@@ -162,8 +162,8 @@ def spec_exceeded(
     bilingual_error(
         "超出规格",
         "OUT OF SPEC",
-        f"测试结果超出规格，Difference={difference}, Spec={spec}。{retry_text_cn}",
-        f"Result is out of spec. Difference={difference}, Spec={spec}. {retry_text_en}",
+        f"测试结果超出规格，Difference={difference:.3f}, Spec={spec:.3f}。{retry_text_cn}",
+        f"Result is out of spec. Difference={difference:.3f}, Spec={spec:.3f}. {retry_text_en}",
         where.strip() or None,
     )
 
@@ -173,8 +173,8 @@ def calibration(default_distance: float, step: float) -> None:
     console.print(Rule("Calibration", style="blue"))
     run_summary(
         [
-            ("DefaultDistance", str(round(default_distance, 3))),
-            ("Step", str(round(step, 3))),
+            ("DefaultDistance", f"{default_distance:.3f}"),
+            ("Step", f"{step:.3f}"),
         ]
     )
 

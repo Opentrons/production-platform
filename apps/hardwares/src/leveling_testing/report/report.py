@@ -2,6 +2,7 @@ import os
 from typing import Optional
 from leveling_testing.type import TestNameLeveling, Direction
 import csv
+import numbers
 from typing import Any
 from leveling_testing.config import LevelingSetting
 from leveling_testing.errors import CsvWriteError
@@ -25,6 +26,12 @@ def _safe_file_name(value: str) -> str:
 
 def _date_from_start_time(start_time: str) -> str:
     return start_time[:10]
+
+
+def _format_result_value(value: Any) -> Any:
+    if isinstance(value, numbers.Real) and not isinstance(value, bool):
+        return f"{float(value):.3f}"
+    return value
 
 
 class LevelingCSV:
@@ -65,6 +72,10 @@ class LevelingCSV:
         self.__result_values: list[Any] = []
         self.__slot_pass_results: list[bool] = []
         self.__final_status = "RUNNING"
+
+    @property
+    def final_status(self) -> str:
+        return self.__final_status
 
     def create_csv_path(self):
         try:
@@ -366,7 +377,7 @@ class LevelingCSV:
         :return:
         """
         ui.info(ui.bilingual("Writing to CSV", "正在写入报告"))
-        data_list = list(result.values())
+        data_list = [_format_result_value(value) for value in result.values()]
         if self.__title is None:
             self.init_title()
         if not os.path.exists(self.file_name):

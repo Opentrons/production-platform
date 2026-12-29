@@ -183,6 +183,12 @@ const routes: RouteRecordRaw[] = [
     meta: productionTestingMeta,
   },
   {
+    path: '/test-cases/parallelism',
+    name: 'ParallelismTests',
+    component: () => import('@/views/test_modules/ParallelismView.vue'),
+    meta: productionTestingMeta,
+  },
+  {
     path: '/test-cases/protocol',
     name: 'ProtocolTests',
     component: () => import('@/views/test_modules/ProtocolTestView.vue'),

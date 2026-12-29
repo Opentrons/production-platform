@@ -156,7 +156,8 @@ const allMenuItems = computed(() => [
     icon: DocumentChecked,
     children: [
       { id: 'menu-terminal-tests', name: t('layout.nav.terminalTests'), icon: Tickets, path: '/test-cases' },
-      { id: 'menu-protocol-tests', name: t('layout.nav.protocolTests'), icon: Memo, path: '/test-cases/protocol' }
+      { id: 'menu-protocol-tests', name: t('layout.nav.protocolTests'), icon: Memo, path: '/test-cases/protocol' },
+      { id: 'menu-parallelism', name: t('layout.nav.parallelism'), icon: Histogram, path: '/test-cases/parallelism' }
     ]
   },
   {
@@ -209,6 +210,7 @@ const activeMenu = computed(() => {
   const path = route.path
   if (path === '/devices' || path === '/devices/control') return 'menu-devices'
   if (path === '/test-cases') return 'menu-terminal-tests'
+  if (path === '/test-cases/parallelism') return 'menu-parallelism'
   if (path === '/test-cases/protocol' || path.startsWith('/test-cases/protocol/')) return 'menu-protocol-tests'
   if (path === '/data/uploads') return 'menu-data-uploads'
   if (path === '/data') return 'menu-data-list'

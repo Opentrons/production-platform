@@ -3,6 +3,11 @@ import { ref } from 'vue'
 import { messageApi } from '@/scripts/api'
 import type { MessageItem, MessagesResponse } from '@/scripts/types'
 
+export function isUnfinishedUpload(message: MessageItem) {
+  return message.title === 'File is not finished' ||
+    (message.title === 'Upload Failed' && /(?:^|\n)\s*(?:Error:\s*)?File is not finished\s*:/i.test(message.content || ''))
+}
+
 export const useMessageStore = defineStore('message', () => {
   const messages = ref<MessageItem[]>([])
   const total = ref(0)

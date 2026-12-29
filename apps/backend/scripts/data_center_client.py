@@ -249,7 +249,7 @@ def wait_for_upload_record(record_id, timeout=DEFAULT_UPLOAD_WAIT_TIMEOUT, poll_
             last_status = status
             if status.get("status") == "success":
                 return {**status, "success": True}
-            if status.get("status") == "failed":
+            if status.get("status") in {"failed", "not_finished"}:
                 return {**status, "success": False}
         time.sleep(max(0.2, poll_seconds))
     return {
@@ -271,7 +271,7 @@ def resolve_uncertain_upload_request(record_id, error):
         and status.get("job_enqueued")
     ):
         return {**status, "success": True, "accepted": True, "pending": True}
-    if status and status.get("status") == "failed":
+    if status and status.get("status") in {"failed", "not_finished"}:
         return {**status, "success": False}
     failure_stage, failure_code = request_failure_classification(error)
     detail = request_error_detail(error)
@@ -502,6 +502,8 @@ def upload_data_to_google_drive(
             delete_folder(folder_name)
         if result:
             print(f"Data uploaded successfully, Result is {result}")
+        elif final_response.get("status") == "not_finished":
+            print("Upload skipped: file is not finished")
         else:
             print(f"Fail: Result is {final_response}")
         print("================UPLOAD END=====================")
@@ -553,6 +555,8 @@ def upload_data_to_google_drive(
         delete_folder(folder_name)
     if result:
         print(f"Data uploaded successfully, Result is {result}")
+    elif final_response.get("status") == "not_finished":
+        print("Upload skipped: file is not finished")
     else:
         print(f"Fail: Result is {final_response}")
     print("================UPLOAD END=====================")

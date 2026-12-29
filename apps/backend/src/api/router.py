@@ -19,6 +19,7 @@ from api.routers import (
     integrations,
     gripper_pmi_lifetime,
     information,
+    parallelism,
     pip_settings,
     products,
     resources,
@@ -54,6 +55,7 @@ protected_router.include_router(ecn_router)
 protected_router.include_router(information.router)
 protected_router.include_router(pip_settings.router)
 protected_router.include_router(test_management.router)
+protected_router.include_router(parallelism.router)
 protected_router.include_router(test_versions.router)
 protected_router.include_router(system.router)
 protected_router.include_router(data.router)

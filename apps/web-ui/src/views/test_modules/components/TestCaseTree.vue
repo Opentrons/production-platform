@@ -5,11 +5,18 @@
         <p>Collections</p>
         <h2>{{ t('testTree.title') }}</h2>
       </div>
-      <el-tooltip :content="t('testTree.createProduct')" placement="bottom">
-        <button class="icon-button" type="button" @click="$emit('create-product')">
-          <el-icon><Plus /></el-icon>
-        </button>
-      </el-tooltip>
+      <div class="tree-actions">
+        <el-tooltip :content="t('testManagement.history')" placement="bottom">
+          <button class="icon-button" type="button" :aria-label="t('testManagement.history')" @click="$emit('open-history')">
+            <History :size="16" aria-hidden="true" />
+          </button>
+        </el-tooltip>
+        <el-tooltip :content="t('testTree.createProduct')" placement="bottom">
+          <button class="icon-button" type="button" :aria-label="t('testTree.createProduct')" @click="$emit('create-product')">
+            <el-icon><Plus /></el-icon>
+          </button>
+        </el-tooltip>
+      </div>
     </header>
 
     <div v-if="products.length === 0" class="tree-empty">
@@ -93,6 +100,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ArrowRight, Box, Collection, FolderOpened, Plus } from '@element-plus/icons-vue'
+import { History } from '@lucide/vue'
 import type { TestCaseTreeProduct } from '@/scripts/modules/test_modules/testCaseService'
 import { useI18n } from 'vue-i18n'
 
@@ -104,6 +112,7 @@ const props = defineProps<{
 }>()
 
 defineEmits<{
+  (event: 'open-history'): void
   (event: 'create-product'): void
   (event: 'create-type', product: TestCaseTreeProduct): void
   (event: 'create-case', product: TestCaseTreeProduct, testType: string): void
@@ -233,6 +242,11 @@ function toggleType(productId: string, testType: string) {
   line-height: 1.2;
 }
 
+.tree-actions {
+  display: flex;
+  gap: 4px;
+}
+
 .icon-button,
 .row-action {
   display: inline-flex;
@@ -247,6 +261,8 @@ function toggleType(productId: string, testType: string) {
 .icon-button {
   width: 30px;
   height: 30px;
+  font-size: 16px;
+  padding: 0;
   border-radius: 4px;
 }
 

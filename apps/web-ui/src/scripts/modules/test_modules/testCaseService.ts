@@ -161,20 +161,30 @@ export interface TestExecutionEvent {
   created_at: string
 }
 
-export interface TestExecutionRun {
+export type ExecutionMode = 'xterm' | 'canvas'
+
+export interface ExecutionSummary {
   id: string
+  mode: ExecutionMode
   case_id: string
   case_name: string
   command: string
   status: TestExecutionStatus
   device_ip?: string | null
   current_node_id?: string | null
+  current_node_name?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface TestExecutionRun extends ExecutionSummary {
+  device_terminal?: boolean
+  event_offset: number
+  terminal_ready: boolean
   waiting_node_id?: string | null
   waiting_input_kind?: TestInputKind | null
   waiting_options: TestCaseInputOption[]
   events: TestExecutionEvent[]
-  created_at: string
-  updated_at: string
 }
 
 export const testCaseService = {
@@ -196,9 +206,16 @@ export const testCaseService = {
     api.put<TestCase>(`/test-cases/${caseId}`, payload),
   archiveCase: (caseId: string) => api.delete<TestCase>(`/test-cases/${caseId}`),
   getExecutionStatus: () => api.get<ExecutionStatusResponse>('/test-execution/status'),
-  startExecution: (payload: { case_id: string; device_ip?: string | null }) =>
+  listExecutions: (offset: number, limit: number) =>
+    api.get<ExecutionSummary[]>('/test-execution/runs', { params: { offset, limit } }),
+  openDeviceTerminal: (ip: string, payload: { cols: number; rows: number; scan_port: number }) =>
+    api.post<TestExecutionRun>(`/robots/${encodeURIComponent(ip)}/control/terminal`, payload),
+  startExecution: (payload: { case_id: string; device_ip?: string | null; mode: ExecutionMode; cols?: number; rows?: number }) =>
     api.post<TestExecutionRun>('/test-execution/runs', payload),
-  getExecutionRun: (runId: string) => api.get<TestExecutionRun>(`/test-execution/runs/${runId}`),
+  getExecutionRun: (runId: string, after?: number) =>
+    api.get<TestExecutionRun>(`/test-execution/runs/${runId}`, { params: { after } }),
+  terminalIO: (runId: string, payload: { data: string } | { cols: number; rows: number }) =>
+    api.post<void>(`/test-execution/runs/${runId}/terminal`, payload),
   setExecutionCurrentNode: (runId: string, nodeId: string) =>
     api.post<TestExecutionRun>(`/test-execution/runs/${runId}/current-node`, { node_id: nodeId }),
   waitExecutionInput: (

@@ -45,6 +45,10 @@ help:
 	@echo "  make hardware         Start the hardware application"
 	@echo "  make hardware-test    Run hardware tests"
 	@echo "  make hardware-build   Build the hardware executable"
+	@echo "  make raspberry-pi-upload PI_HOST=user@host  Deploy and start the leveling service"
+	@echo "  make raspberry-pi-init PI_HOST=user@host    Initialize a cloned Pi with a new pairing code"
+	@echo "  make raspberry-pi-code PI_HOST=user@host    Register the stable controller code on the platform"
+	@echo "  make raspberry-pi-status PI_HOST=user@host  Check the leveling service"
 	@echo "  make high-voltage     Run the high-voltage tool"
 	@echo "  make test             Run backend and hardware tests"
 	@echo "  make build            Build web and hardware executable"
@@ -143,6 +147,19 @@ hardware-test:
 
 hardware-build:
 	$(MAKE) -C apps/hardwares build
+
+.PHONY: raspberry-pi-code
+raspberry-pi-code: export PAIR_PASSWORD := $(REMOTE_PASSWORD)
+raspberry-pi-code: export PAIR_SERVER := $(REMOTE_USER)@$(REMOTE_HOST)
+raspberry-pi-code: export PAIR_ROOT := $(REMOTE_ROOT)
+raspberry-pi-code: export PAIR_PORT := $(REMOTE_SSH_PORT)
+raspberry-pi-code: export PAIR_PI := $(PI_HOST)
+raspberry-pi-code:
+	@python3 apps/hardwares/raspberry_pi/pair.py
+
+.PHONY: raspberry-pi-init raspberry-pi-upload raspberry-pi-build raspberry-pi-test raspberry-pi-fixtures raspberry-pi-run raspberry-pi-status
+raspberry-pi-init raspberry-pi-upload raspberry-pi-build raspberry-pi-test raspberry-pi-fixtures raspberry-pi-run raspberry-pi-status:
+	$(MAKE) -C apps/hardwares $@
 
 high-voltage:
 	uv run --package productions-hardwares python -m tools.high_voltage_test.main

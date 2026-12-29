@@ -1631,8 +1631,7 @@ const durationPieTooltip = ref({
 const successPieItems = computed<SuccessPieItem[]>(() => {
   return [
     { key: 'success', label: t('uploadRecords.status.success'), count: stats.value.success, color: '#67c23a' },
-    { key: 'failed', label: t('common.status.error'), count: stats.value.failed, color: '#f56c6c' },
-    { key: 'running', label: t('common.status.running'), count: stats.value.running, color: '#e6a23c' }
+    { key: 'failed', label: t('uploadRecords.status.failed'), count: stats.value.failed, color: '#f56c6c' }
   ].filter((item) => item.count > 0)
 })
 
@@ -1974,7 +1973,11 @@ const mergeWatchedRecord = async () => {
       recordId: watchedRecordId.value
     })
     const watchedRecord = response.data.records?.[0]
-    if (!watchedRecord) return
+    if (!watchedRecord) {
+      watchedRecordId.value = ''
+      if (existingIndex >= 0) records.value.splice(existingIndex, 1)
+      return
+    }
 
     if (existingIndex >= 0) {
       records.value.splice(existingIndex, 1, watchedRecord)

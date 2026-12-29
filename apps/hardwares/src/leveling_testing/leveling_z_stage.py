@@ -94,7 +94,7 @@ class Z_Leveling(LevelingBase):
                         fre = 100 if _difference > 0.03 else 1000
                         ui.info(
                             ui.bilingual(
-                                f"Diff: {_difference}; adjust the screw until Diff = 0.03mm, then press Enter",
+                                f"Diff: {_difference:.3f}; adjust the screw until Diff = 0.030mm, then press Enter",
                                 "调节螺丝旋钮，直到 Diff = 0.03mm 后回车继续",
                             )
                         )

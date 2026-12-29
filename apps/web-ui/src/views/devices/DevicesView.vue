@@ -136,12 +136,15 @@
               :aria-label="t('devices.actionMenu')"
               @click.stop
             >
-              <el-icon><MoreFilled /></el-icon>
+              <el-icon class="device-menu-icon"><MoreFilled /></el-icon>
             </button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item command="info">{{ t('devices.info') }}</el-dropdown-item>
                 <el-dropdown-item command="control">{{ t('devices.enterControl') }}</el-dropdown-item>
+                <el-dropdown-item v-if="canOpenTerminal" command="terminal" divided>
+                  {{ t('devices.terminal.open') }}
+                </el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -150,6 +153,13 @@
     </div>
 
     <el-empty v-else-if="scanResult" :description="emptyDeviceDescription" />
+
+    <DeviceTerminalDialog
+      v-if="terminalRobot"
+      :robot="terminalRobot"
+      :scan-port="terminalRobot.port || scanPort"
+      @close="terminalRobot = null"
+    />
 
     <el-dialog
       v-model="gatewayDialogVisible"
@@ -208,7 +218,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { robotApi, type RobotInfo, type RobotScanGateway } from '@/scripts/api'
@@ -216,10 +226,15 @@ import { InfoFilled, Loading, MoreFilled, Plus, Search, WarningFilled } from '@e
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import RobotInfoTable from '@/views/devices/components/RobotInfoTable.vue'
 import { useRobotScanStore } from '@/scripts/stores/robotScan'
+import { useAuthStore } from '@/scripts/stores/auth'
 import { useAppLocale } from '@/i18n'
 
-type DeviceMenuCommand = 'info' | 'control'
+type DeviceMenuCommand = 'info' | 'control' | 'terminal'
 
+const DeviceTerminalDialog = defineAsyncComponent(() => import('./components/DeviceTerminalDialog.vue'))
+const authStore = useAuthStore()
+const canOpenTerminal = computed(() => ['admin', 'engineer'].includes(authStore.user?.role ?? ''))
+const terminalRobot = ref<RobotInfo | null>(null)
 const router = useRouter()
 const robotScanStore = useRobotScanStore()
 const { scanResult, scanning } = storeToRefs(robotScanStore)
@@ -281,6 +296,10 @@ function getServiceAlertText(robot: RobotInfo): string {
 }
 
 function handleDeviceMenu(command: DeviceMenuCommand, robot: RobotInfo) {
+  if (command === 'terminal') {
+    if (canOpenTerminal.value) terminalRobot.value = robot
+    return
+  }
   if (command === 'info') {
     handleShowInfo(robot)
     return
@@ -697,6 +716,11 @@ onMounted(async () => {
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color 0.2s, color 0.2s;
+}
+
+.device-menu-icon {
+  transform: rotate(90deg);
+  font-size: 18px;
 }
 
 .device-icon-action:hover {

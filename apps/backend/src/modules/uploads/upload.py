@@ -16,7 +16,7 @@ import aiofiles
 from fastapi import HTTPException, UploadFile
 
 import core.config as setting
-from core.database import mongodb
+from modules.system.messages import save_message
 from modules.uploads.handler.models import FileDescription
 from modules.uploads.handler.parsers.csv_common import extract_meta_data_from_csv
 from modules.uploads.handler.product_catalog import (
@@ -65,7 +65,6 @@ class UploadFileIntegrityError(ValueError):
 
 def save_upload_message(result: dict, success: bool, csv_path: str | None, error_message: str | None = None) -> None:
     try:
-        collection = mongodb.get_database(setting.MESSAGE_COLLECTION)[setting.DATA_UPLOAD_STATUS_COLLECTION]
         if success:
             message_doc = {
                 "title": "Upload Successful",
@@ -82,13 +81,14 @@ def save_upload_message(result: dict, success: bool, csv_path: str | None, error
                 "created_at": datetime.now(),
             }
         else:
+            unfinished = upload_record_service.is_unfinished_file(error_message)
             message_doc = {
-                "title": "Upload Failed",
+                "title": "File is not finished" if unfinished else "Upload Failed",
                 "new": True,
-                "content": f"CSV Path:{csv_path} \n Error:{error_message}",
+                "content": error_message if unfinished else f"CSV Path:{csv_path} \n Error:{error_message}",
                 "created_at": datetime.now(),
             }
-        collection.insert_one(message_doc)
+        save_message(message_doc)
         logger.info(f"Message saved to database: {message_doc.get('title')}")
     except Exception as exc:
         logger.error(f"Failed to save upload message to database: {exc}")
@@ -754,15 +754,16 @@ def finish_failed_upload(
     if not finished:
         return False
     save_upload_message(result or {}, success=False, csv_path=csv_path, error_message=error_message)
-    upload_record_service.queue_upload_notification(
-        upload_record_id,
-        result=result,
-        csv_path=csv_path or "",
-        zip_path=zip_path,
-        error_message=error_message,
-        upload_success=upload_success,
-        database_success=database_success,
-    )
+    if not upload_record_service.is_unfinished_file(error_message):
+        upload_record_service.queue_upload_notification(
+            upload_record_id,
+            result=result,
+            csv_path=csv_path or "",
+            zip_path=zip_path,
+            error_message=error_message,
+            upload_success=upload_success,
+            database_success=database_success,
+        )
     return True
 
 
@@ -1057,9 +1058,12 @@ def _upload_data_unlocked(
 
     error_message = result.get("error") if result else "Unknown error"
     failure_stage, failure_code = infer_upload_failure_stage(raw_result, result, current_stage)
-    logger.error(f"Failed to upload data: {error_message}")
+    unfinished = upload_record_service.is_unfinished_file(error_message)
+    if not unfinished:
+        logger.error(f"Failed to upload data: {error_message}")
     if (
-        retry_managed
+        not unfinished
+        and retry_managed
         and is_retryable_upload_failure(failure_stage, failure_code, error_message)
         and upload_record_service.schedule_upload_retry(
             upload_record_id,
@@ -1084,6 +1088,8 @@ def _upload_data_unlocked(
         error_detail=error_message,
         expected_attempt=expected_attempt,
     )
+    if unfinished:
+        return {"success": False, "status": "not_finished", "record_id": upload_record_id}
     raise HTTPException(
         status_code=500,
         detail={
