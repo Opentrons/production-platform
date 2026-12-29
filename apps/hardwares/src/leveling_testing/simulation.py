@@ -40,6 +40,7 @@ class SimulatedHardwareControl:
 class SimulatedLaserSensor:
     name: str
     distance: float = 30.24
+    reference_channel: int = 0
 
     def close(self):
         return None
@@ -53,4 +54,4 @@ class SimulatedLaserSensor:
     def read_sensor_low(self, show_distance: bool = True) -> dict[int, float]:
         seed = int(hashlib.sha256(self.name.encode("utf-8")).hexdigest()[:8], 16)
         base = self.distance + ((seed % 7) - 3) * 0.01
-        return {index: round(base + index * 0.018, 3) for index in range(16)}
+        return {index: round(base + (index - self.reference_channel) * 0.018, 3) for index in range(16)}

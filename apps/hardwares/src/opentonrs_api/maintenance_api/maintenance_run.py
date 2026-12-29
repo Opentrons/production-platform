@@ -1,6 +1,5 @@
 from opentonrs_api.http_client import HttpClient
 from leveling_testing.type import Mount, Point
-from opentonrs_api.testing_data_files import key_str
 
 
 class MaintenanceApi(HttpClient):

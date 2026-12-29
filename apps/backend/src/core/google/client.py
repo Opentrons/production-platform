@@ -20,7 +20,7 @@ from google.oauth2.credentials import Credentials
 from google.oauth2.service_account import Credentials as ServiceAccountCredentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.errors import HttpError
-from googleapiclient.http import MediaIoBaseDownload
+from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 
 from core.google.proxy import (
     apply_oauth_proxy,
@@ -932,6 +932,21 @@ class GoogleDriver:
             modified_time=item.get("modifiedTime"),
             web_view_link=item.get("webViewLink") or f"https://drive.google.com/drive/folders/{folder_id}",
         )
+
+    def upload_csv(self, filename: str, content: bytes, folder_id: str = "", file_id: str = "") -> str:
+        metadata = {"name": filename}
+        if folder_id and not file_id:
+            metadata["parents"] = [folder_id]
+        with self._lock:
+            self._ensure_services()
+            files = self._drive_service.files()
+            upload = files.update if file_id else files.create
+            result = upload(
+                **({"fileId": file_id} if file_id else {}),
+                body=metadata, fields="id", supportsAllDrives=True,
+                media_body=MediaIoBaseUpload(io.BytesIO(content), mimetype="text/csv"),
+            ).execute()
+        return result["id"]
 
     def create_folder(self, parent_id_or_url: str, name: str) -> GoogleDriveFile:
         """Create a Drive folder below the supplied parent."""

@@ -24,6 +24,10 @@ def _get_message_collection():
     return mongodb.get_database(setting.MESSAGE_COLLECTION)[setting.DATA_UPLOAD_STATUS_COLLECTION]
 
 
+def save_message(document: dict) -> None:
+    _get_message_collection().insert_one(document)
+
+
 def get_messages() -> dict:
     try:
         collection = _get_message_collection()

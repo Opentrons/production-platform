@@ -138,4 +138,4 @@ def test_final_report_tracks_all_five_leveling_parallelism_tests(tmp_path, monke
     assert any(row[:3] == ["0", "overall-result", "PASS"] for row in rows)
     gantry_header = next(row for row in rows if "GANTRY_PARALLELISM_DIFF" in row)
     gantry_data = rows[rows.index(gantry_header) + 1]
-    assert gantry_data[2:8] == ["5.5", "5.4", "5.3", "5.6", "0.3", "D1 reference"]
+    assert gantry_data[2:8] == ["5.500", "5.400", "5.300", "5.600", "0.300", "D1 reference"]

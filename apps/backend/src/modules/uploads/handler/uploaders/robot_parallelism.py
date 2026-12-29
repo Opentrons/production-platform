@@ -24,7 +24,11 @@ _APPEND_LOCK = Lock()
 def extract_parallelism_rows(csv_path: str, robot_sn: str) -> dict[str, list[list]]:
     """Read named TEST blocks, validating every row before any remote writes."""
     with open(csv_path, encoding="utf-8-sig", newline="") as csv_file:
-        rows = [[cell.strip() for cell in row] for row in csv.reader(csv_file)]
+        return parse_parallelism_rows(csv.reader(csv_file), robot_sn)
+
+
+def parse_parallelism_rows(source, robot_sn: str, *, required=tuple(PARALLELISM_TARGETS)) -> dict[str, list[list]]:
+    rows = [[cell.strip() for cell in row] for row in source]
     sections: dict[str, list[list]] = {}
     active = None
     header = None
@@ -67,7 +71,7 @@ def extract_parallelism_rows(csv_path: str, robot_sn: str) -> dict[str, list[lis
         if not all(math.isfinite(value) for value in measurements):
             raise ValueError(f"平行度 CSV 包含无效测量值: {active}")
         sections[active].append([robot_sn, *measurements])
-    missing = [name for name in PARALLELISM_TARGETS if not sections.get(name)]
+    missing = [name for name in required if not sections.get(name)]
     if missing:
         raise ValueError(f"平行度 CSV 缺少测试数据: {', '.join(missing)}")
     return sections

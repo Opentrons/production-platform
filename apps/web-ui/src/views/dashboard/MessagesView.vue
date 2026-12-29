@@ -92,7 +92,7 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CircleCheck, Close, Loading, Refresh } from '@element-plus/icons-vue'
-import { useMessageStore } from '@/scripts/stores/message'
+import { isUnfinishedUpload, useMessageStore } from '@/scripts/stores/message'
 import type { MessageItem } from '@/scripts/types'
 import { useAppLocale } from '@/i18n'
 
@@ -108,10 +108,12 @@ const isErrorMessage = (message: MessageItem) => {
 }
 
 const messageDotClass = (message: MessageItem) => {
+  if (isUnfinishedUpload(message)) return 'notice-dot'
   return isErrorMessage(message) ? 'error-dot' : 'success-dot'
 }
 
 const formatTitle = (message: MessageItem) => {
+  if (isUnfinishedUpload(message)) return t('messages.titles.uploadNotFinished')
   if (message.title === 'Upload Successful') return t('messages.titles.uploadSuccessful')
   if (message.title === 'Upload Failed') return t('messages.titles.uploadFailed')
   return message.title || t('messages.list.untitled')
@@ -306,6 +308,10 @@ onMounted(async () => {
   height: 8px;
   flex: 0 0 8px;
   border-radius: 50%;
+}
+
+.notice-dot {
+  background-color: var(--el-color-info);
 }
 
 .success-dot {

@@ -1,9 +1,17 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+import asyncio
+from ipaddress import IPv4Address
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 
 from api.models import TestDataResponse
+from core import config
+from modules.auth.dependencies import get_auth_service, require_platform_access
+from modules.auth.permissions import role_has_module
 from modules.data_analysis import data as data_service
+from modules.robots import robots as robot_service
 from modules.test_management.domain.execution import test_execution_manager
 from modules.test_management.domain.execution.manager import (
     TestExecutionLimitError,
@@ -29,6 +37,7 @@ from modules.test_management.domain.models import (
     TestType,
     TestTypeCreate,
 )
+from modules.test_management.domain.models.domain import DeviceTerminalRequest, ExecutionSummary, TerminalInput, TerminalSize
 from modules.test_management.domain.services.test_case_service import (
     TestCaseValidationError,
     test_case_service,
@@ -114,13 +123,69 @@ async def get_test_execution_status():
     return test_execution_manager.get_status()
 
 
+def execution_user(request: Request, user=Depends(require_platform_access), service=Depends(get_auth_service)) -> str:
+    if not role_has_module(service.store.get_role_permissions(), user.role, "product_line_tests"):
+        raise HTTPException(403, "Production testing permission required")
+    if request.path_params.get("run_id", "").startswith("terminal_") and user.role not in {"admin", "engineer"}:
+        raise HTTPException(403, "Device terminal access denied")
+    return user.id
+
+
+def owned_run(run_id: str, owner: str = Depends(execution_user)) -> TestExecutionRunResponse:
+    try:
+        return test_execution_manager.get_run(run_id, owner)
+    except TestExecutionNotFoundError as exc:
+        raise HTTPException(404, "Test execution run not found") from exc
+
+
+def active_canvas(run: TestExecutionRunResponse = Depends(owned_run)):
+    if run.mode != "canvas" or run.status not in {"running", "waiting_input"}:
+        raise HTTPException(409, "No active canvas execution")
+
+
+@router.get("/test-execution/runs", response_model=list[ExecutionSummary])
+def test_execution_history(
+    owner: str = Depends(execution_user),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=250),
+):
+    return test_execution_manager.history(owner, offset=offset, limit=limit)
+
+
+@router.post("/robots/{ip}/control/terminal", response_model=TestExecutionRunResponse)
+def open_device_terminal(
+    ip: IPv4Address,
+    payload: DeviceTerminalRequest,
+    owner: str = Depends(execution_user),
+    user=Depends(require_platform_access),
+):
+    if user.role not in {"admin", "engineer"}:
+        raise HTTPException(403, "Device terminal access denied")
+    if config.use_simulated_device_scan():
+        raise HTTPException(409, "模拟设备不支持 SSH 终端")
+    try:
+        robots = robot_service.load_robot_scan_cache(payload.scan_port)["online_robots"]
+    except RuntimeError as exc:
+        raise HTTPException(503, "无法读取在线设备列表") from exc
+    if not any(robot["ip"] == str(ip) and robot.get("online", True) for robot in robots):
+        raise HTTPException(400, "请选择在线 Robot，或刷新设备列表后重试")
+    try:
+        return test_execution_manager.open_device_terminal(str(ip), payload, owner)
+    except TestExecutionLimitError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.post("/test-execution/runs", response_model=TestExecutionRunResponse)
-async def start_test_execution(payload: TestExecutionStartRequest):
+def start_test_execution(payload: TestExecutionStartRequest, owner: str = Depends(execution_user)):
     test_case = test_case_service.get_case(payload.case_id)
     if test_case is None:
         raise HTTPException(status_code=404, detail="Test case not found")
+    if payload.mode == "xterm":
+        robots = robot_service.load_robot_scan_cache()["online_robots"]
+        if not payload.device_ip or not any(robot["ip"] == payload.device_ip for robot in robots):
+            raise HTTPException(400, "请选择在线 Robot，或刷新设备列表后重试")
     try:
-        return test_execution_manager.start_run(payload, test_case)
+        return test_execution_manager.start_run(payload, test_case, owner)
     except TestExecutionLimitError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
     except TestExecutionSshError as exc:
@@ -128,14 +193,37 @@ async def start_test_execution(payload: TestExecutionStartRequest):
 
 
 @router.get("/test-execution/runs/{run_id}", response_model=TestExecutionRunResponse)
-async def get_test_execution_run(run_id: str):
+async def get_test_execution_run(
+    run_id: str, after: int | None = Query(None, ge=0), owner: str = Depends(execution_user)
+):
     try:
-        return test_execution_manager.get_run(run_id)
+        run = test_execution_manager.get_run(run_id, owner, after or 0)
+        if after is not None:
+            for _ in range(20):
+                if run.events or run.status not in {"running", "waiting_input"}:
+                    break
+                await asyncio.sleep(0.05)
+                run = test_execution_manager.get_run(run_id, owner, after)
+        return run
     except TestExecutionNotFoundError as exc:
+        saved = await run_in_threadpool(test_execution_manager.saved_run, run_id, owner)
+        if saved:
+            return saved
         raise HTTPException(status_code=404, detail="Test execution run not found") from exc
 
 
-@router.post("/test-execution/runs/{run_id}/current-node", response_model=TestExecutionRunResponse)
+@router.post("/test-execution/runs/{run_id}/terminal", dependencies=[Depends(owned_run)])
+def send_terminal_data(run_id: str, payload: TerminalInput | TerminalSize):
+    try:
+        test_execution_manager.terminal_io(run_id, payload)
+        return Response(status_code=204)
+    except TestExecutionNotFoundError as exc:
+        raise HTTPException(404, "Test execution run not found") from exc
+    except TestExecutionStateError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/test-execution/runs/{run_id}/current-node", response_model=TestExecutionRunResponse, dependencies=[Depends(active_canvas)])
 async def set_test_execution_current_node(run_id: str, payload: TestExecutionNodeRequest):
     try:
         return test_execution_manager.set_current_node(run_id, payload.node_id)
@@ -143,7 +231,7 @@ async def set_test_execution_current_node(run_id: str, payload: TestExecutionNod
         raise HTTPException(status_code=404, detail="Test execution run not found") from exc
 
 
-@router.post("/test-execution/runs/{run_id}/wait-input", response_model=TestExecutionRunResponse)
+@router.post("/test-execution/runs/{run_id}/wait-input", response_model=TestExecutionRunResponse, dependencies=[Depends(active_canvas)])
 async def wait_test_execution_input(run_id: str, payload: TestExecutionWaitingInputRequest):
     try:
         return test_execution_manager.wait_for_input(run_id, payload)
@@ -151,7 +239,7 @@ async def wait_test_execution_input(run_id: str, payload: TestExecutionWaitingIn
         raise HTTPException(status_code=404, detail="Test execution run not found") from exc
 
 
-@router.post("/test-execution/runs/{run_id}/input", response_model=TestExecutionRunResponse)
+@router.post("/test-execution/runs/{run_id}/input", response_model=TestExecutionRunResponse, dependencies=[Depends(active_canvas)])
 async def submit_test_execution_input(run_id: str, payload: TestExecutionInputRequest):
     try:
         return test_execution_manager.submit_input(run_id, payload)
@@ -161,7 +249,7 @@ async def submit_test_execution_input(run_id: str, payload: TestExecutionInputRe
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.post("/test-execution/runs/{run_id}/complete", response_model=TestExecutionRunResponse)
+@router.post("/test-execution/runs/{run_id}/complete", response_model=TestExecutionRunResponse, dependencies=[Depends(active_canvas)])
 async def complete_test_execution(run_id: str, payload: TestExecutionCompleteRequest):
     try:
         return test_execution_manager.complete_run(run_id, payload)
@@ -169,7 +257,7 @@ async def complete_test_execution(run_id: str, payload: TestExecutionCompleteReq
         raise HTTPException(status_code=404, detail="Test execution run not found") from exc
 
 
-@router.post("/test-execution/runs/{run_id}/stop", response_model=TestExecutionRunResponse)
+@router.post("/test-execution/runs/{run_id}/stop", response_model=TestExecutionRunResponse, dependencies=[Depends(owned_run)])
 async def stop_test_execution(run_id: str):
     try:
         return test_execution_manager.stop_run(run_id)

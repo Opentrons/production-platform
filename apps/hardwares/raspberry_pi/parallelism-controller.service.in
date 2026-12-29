@@ -1,0 +1,18 @@
+[Unit]
+Description=Parallelism Automation Controller
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=@RUN_USER@
+WorkingDirectory=@WORKING_DIRECTORY@
+Environment=PYTHONPATH=src
+EnvironmentFile=/etc/parallelism-controller.env
+ExecStart="@WORKING_DIRECTORY@/.venv/bin/python" -m raspberry_pi serve@MODE@
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

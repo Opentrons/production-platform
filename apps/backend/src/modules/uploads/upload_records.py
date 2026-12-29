@@ -24,7 +24,9 @@ from modules.uploads.queue_routing import UPLOAD_PRODUCT_GROUPS, resolve_upload_
 
 STALE_UPLOAD_RECORD_MINUTES = 120
 ACTIVE_UPLOAD_STATUSES = {"queued", "running", "retrying"}
-TERMINAL_UPLOAD_STATUSES = {"success", "failed"}
+TERMINAL_UPLOAD_STATUSES = {"success", "failed", "not_finished"}
+UNFINISHED_FILE = re.compile(r"^\s*File is not finished\s*:", re.IGNORECASE)
+UPLOAD_ERROR_FIELDS = ("error", "error_detail", "result.error", "upload_result.error")
 STAGE_HISTORY_LIMIT = 100
 
 
@@ -103,6 +105,17 @@ def _nested_get(document: dict[str, Any], path: str) -> Any:
     return current
 
 
+def is_unfinished_file(error: Any) -> bool:
+    return isinstance(error, str) and UNFINISHED_FILE.match(error) is not None
+
+
+def is_notification_only(record: dict[str, Any]) -> bool:
+    status = record.get("status")
+    return status == "not_finished" or (
+        status == "failed" and any(is_unfinished_file(_nested_get(record, field)) for field in UPLOAD_ERROR_FIELDS)
+    )
+
+
 def _sqlite_record_matches(
     document: dict[str, Any],
     *,
@@ -113,6 +126,8 @@ def _sqlite_record_matches(
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> bool:
+    if is_notification_only(document):
+        return False
     if record_id and str(document.get("_id")) != str(record_id):
         return False
     if status and document.get("status") != status:
@@ -188,7 +203,12 @@ def build_upload_record_query(
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> dict:
-    query: dict[str, Any] = {}
+    query: dict[str, Any] = {
+        "$nor": [
+            {"status": "not_finished"},
+            {"status": "failed", "$or": [{field: UNFINISHED_FILE} for field in UPLOAD_ERROR_FIELDS]},
+        ]
+    }
     and_queries: list[dict[str, Any]] = []
 
     if record_id:
@@ -326,9 +346,16 @@ def summarize_test_duration_stats(records: list[dict[str, Any]]) -> list[dict[st
     )
 
 
+def upload_succeeded(record: dict[str, Any]) -> bool:
+    outcome = record.get("upload_success")
+    return outcome is True if outcome is not None else record.get("status") == "success"
+
+
 def summarize_product_stats(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     product_map: dict[str, dict[str, Any]] = {}
     for record in records:
+        if is_notification_only(record):
+            continue
         model = resolve_record_model(record)
         if not is_valid_product_model(model):
             continue
@@ -348,7 +375,7 @@ def summarize_product_stats(records: list[dict[str, Any]]) -> list[dict[str, Any
         status = record.get("status")
         if status in ACTIVE_UPLOAD_STATUSES:
             stats["running"] += 1
-        elif status == "success":
+        elif upload_succeeded(record):
             stats["finished"] += 1
             stats["success"] += 1
         else:
@@ -975,7 +1002,20 @@ def finish_upload_record(
         "lease_owner": None,
         "lease_expires_at": None,
     }
-    if slack_success is not None:
+    if not finished_success and is_notification_only(finish_fields):
+        finish_fields.update({
+            "status": "not_finished",
+            "progress_message": "文件尚未完成，已跳过上传",
+            "upload_success": None,
+            "database_success": None,
+            "failure_stage": None,
+            "failure_code": None,
+            "notification_status": "skipped",
+            "notification_payload": None,
+            "notification_next_retry_at": None,
+            "slack_success": None,
+        })
+    elif slack_success is not None:
         finish_fields["slack_notified_at"] = datetime.now()
         finish_fields["notification_status"] = "success" if slack_success else "retrying"
     if expected_attempt is not None:
@@ -1104,6 +1144,7 @@ def claim_due_upload_notification(owner: str) -> dict[str, Any] | None:
             record
             for record in collection.find({})
             if record.get("notification_status") in {"queued", "retrying"}
+            and not is_notification_only(record)
             and record.get("notification_payload")
             and _record_is_due(record, "notification_next_retry_at", now)
         ]
@@ -1111,6 +1152,7 @@ def claim_due_upload_notification(owner: str) -> dict[str, Any] | None:
         candidates = list(
             collection.find(
                 {
+                    **build_upload_record_query(),
                     "notification_status": {"$in": ["queued", "retrying"]},
                     "notification_next_retry_at": {"$lte": now},
                     "notification_payload": {"$ne": None},
@@ -1390,7 +1432,10 @@ def get_upload_record_stats(
             records = list(collection.find(query))
         total = len(records)
         running = sum(1 for record in records if record.get("status") in ACTIVE_UPLOAD_STATUSES)
-        success = sum(1 for record in records if record.get("status") == "success")
+        success = sum(
+            1 for record in records
+            if record.get("status") not in ACTIVE_UPLOAD_STATUSES and upload_succeeded(record)
+        )
         finished = total - running
         failed = finished - success
         success_rate = round((success / finished) * 100, 1) if finished else 0
@@ -1435,7 +1480,7 @@ def get_upload_record_filter_options() -> dict:
     try:
         collection = get_upload_record_collection()
         if setting.use_sqlite_persistence():
-            documents = list(collection.find({}))
+            documents = [doc for doc in collection.find({}) if not is_notification_only(doc)]
             model_values = {
                 value
                 for value in [
@@ -1448,18 +1493,19 @@ def get_upload_record_filter_options() -> dict:
             statuses = sorted({str(doc.get("status")) for doc in documents if doc.get("status")})
             return {"models": sorted(str(value) for value in model_values), "statuses": statuses}
 
+        query = build_upload_record_query()
         model_values = {
             value
             for value in [
-                *collection.distinct("file_desc.model"),
-                *collection.distinct("result.model"),
-                *collection.distinct("upload_result.model"),
+                *collection.distinct("file_desc.model", query),
+                *collection.distinct("result.model", query),
+                *collection.distinct("upload_result.model", query),
             ]
             if value
         }
         return {
             "models": sorted(model_values),
-            "statuses": sorted([value for value in collection.distinct("status") if value]),
+            "statuses": sorted([value for value in collection.distinct("status", query) if value]),
         }
     except Exception as exc:
         logger.error(f"Error fetching upload record filter options: {str(exc)}")

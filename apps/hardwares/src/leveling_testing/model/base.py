@@ -12,7 +12,7 @@ from typing import Callable, Any
 from devices.laser_stj_10_m0 import LaserSensor
 from opentonrs_api.hardware_control.hardware_control import HardwareControl
 from leveling_testing.report.report import LevelingCSV
-from leveling_testing.simulation import SimulatedHardwareControl, SimulatedMaintenanceApi
+from leveling_testing.simulation import SimulatedHardwareControl, SimulatedLaserSensor, SimulatedMaintenanceApi
 from leveling_testing.errors import FixtureNotFoundError, SensorReadError
 from leveling_testing.retry import retry_hardware_action, SENSOR_EXCEPTIONS
 from leveling_testing.fixture.reader import Reader
@@ -41,6 +41,8 @@ class LevelingBase(ABC):
     def update_slot_config(self, test_name: TestNameLeveling, mount: Mount, slot_name: SlotName, direction: Direction):
         slot_config = get_slot_config(test_name, mount, slot_name, direction)
         self.slot_config = slot_config
+        if isinstance(self.laser, SimulatedLaserSensor):
+            self.laser.reference_channel = next(iter(slot_config.channel.values()), 0)
 
     def build_report(self, csv_name:str, script_dir:str, test_name:TestNameLeveling):
         self.report = LevelingCSV(
@@ -273,8 +275,8 @@ class LevelingBase(ABC):
         :return:
         """
         with_compensation = "With Compensation" if with_compensation else ""
-        rows = [("Slot", self.slot_config.slot_name.name), ("Difference", str(difference))]
-        rows.extend((key.upper(), str(round(value, 3))) for key, value in result.items())
+        rows = [("Slot", self.slot_config.slot_name.name), ("Difference", f"{difference:.3f}")]
+        rows.extend((key.upper(), f"{value:.3f}") for key, value in result.items())
         ui.section(f"Reading Result {with_compensation}".strip())
         ui.run_summary(rows)
 
@@ -335,7 +337,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point + Point(x=0, y=0, z=step)
         await self._hardware(
-            f"move up {step}",
+            f"move up {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
@@ -348,7 +350,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point - Point(x=0, y=0, z=step)
         await self._hardware(
-            f"move down {step}",
+            f"move down {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
@@ -361,7 +363,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point - Point(x=step, y=0, z=0)
         await self._hardware(
-            f"move left {step}",
+            f"move left {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
@@ -374,7 +376,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point + Point(x=step, y=0, z=0)
         await self._hardware(
-            f"move right {step}",
+            f"move right {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
@@ -387,7 +389,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point + Point(x=0, y=step, z=0)
         await self._hardware(
-            f"move forward {step}",
+            f"move forward {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
@@ -405,7 +407,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point - Point(x=0, y=step, z=0)
         await self._hardware(
-            f"move back {step}",
+            f"move back {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
