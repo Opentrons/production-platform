@@ -36,25 +36,8 @@ _UPDATES = ThreadPoolExecutor(max_workers=4, thread_name_prefix="system-install"
 _DOWNLOADS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="system-download")
 
 
-def _directory_writable(directory: Path) -> bool:
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-        probe = directory / ".write-test"
-        probe.write_text("", encoding="utf-8")
-        probe.unlink()
-        return True
-    except OSError:
-        return False
-
-
 def image_directory() -> Path:
-    configured = os.getenv("PRODUCTION_PLATFORM_OT3_SYSTEM_DIR", "").strip()
-    preferred = Path(configured or "/opt/ot3-system").expanduser()
-    if configured or _directory_writable(preferred):
-        return preferred.resolve()
-    fallback = (DB_BUSINESS_DIR / "ot3-system").expanduser()
-    fallback.mkdir(parents=True, exist_ok=True)
-    return fallback.resolve()
+    return Path(os.getenv("PRODUCTION_PLATFORM_OT3_SYSTEM_DIR", "/opt/ot3-system")).expanduser().resolve()
 
 
 def _journal_directory() -> Path:
@@ -122,8 +105,6 @@ def resolve_image(name: str) -> Path:
 def list_images() -> dict:
     directory = image_directory()
     images = []
-    if not directory.is_dir():
-        return {"directory": str(directory), "images": images}
     for path in directory.glob("ot3-system-*.zip"):
         match = IMAGE_PATTERN.fullmatch(path.name)
         if not match or path.is_symlink() or not path.is_file():
@@ -161,7 +142,7 @@ def _new_task(kind: str, image: str, ip: str = "") -> dict:
             "message": "等待执行", "logs": [], "created_at": _now(), "finished_at": None}
 
 
-def create_install_tasks(ips: list[str], image: str, port: int = 31950, retries: int = 1) -> list[dict]:
+def create_install_tasks(ips: list[str], image: str, port: int = 31950) -> list[dict]:
     path = resolve_image(image)
     if not 1 <= len(ips) <= 100 or not 1 <= port <= 65535:
         raise ValueError("请选择 1–100 个设备和有效端口")
@@ -177,99 +158,59 @@ def create_install_tasks(ips: list[str], image: str, port: int = 31950, retries:
             _TASKS[task["id"]] = task
         for task in tasks:
             try:
-                _UPDATES.submit(_install, task["id"], path, port, max(1, int(retries)))
+                _UPDATES.submit(_install, task["id"], path, port)
             except Exception:
                 _change(task["id"], status="failed", message="无法启动升级任务", finished_at=_now())
                 raise
         return deepcopy(tasks)
 
 
-def _retryable_install_error(exc: Exception) -> bool:
-    if isinstance(exc, (TimeoutError, ConnectionError, OSError, requests.RequestException)):
-        return True
-    text = str(exc).lower()
-    return any(
-        token in text
-        for token in ("timed out", "timeout", "connection", "network", "temporarily", "reboot", "上线", "unavailable")
-    )
-
-
-def _install_once(task_id: str, path: Path, port: int) -> None:
-    _change(task_id, status="running", stage="checking", message="检查镜像和设备")
-    metadata = _validate_archive(path, path.name)
-    client = RobotUpdateClient(
-        Endpoint("http", _TASKS[task_id]["ip"], port),
-        on_progress=lambda sent, total, pct: _change(task_id, progress=pct, message=f"上传镜像 {pct}%"),
-    )
-    health = client.health()
-    if health.get("robotModel") != EXPECTED_ROBOT_MODEL:
-        raise RobotUpdateError(f"不支持的设备型号: {health.get('robotModel', 'unknown')}")
-    _change(task_id, log=f"当前系统: {health.get('systemVersion', 'unknown')}")
-    token = str(client.begin()["token"])
-    _change(task_id, stage="uploading", message="上传镜像")
-    client.upload(token, path)
-    _change(task_id, stage="installing", progress=None, message="写入系统")
-    deadline = time.monotonic() + 1800
-    while time.monotonic() < deadline:
-        state = client.status(token)
-        message = format_status(state)
-        _change(task_id, message=message, log=message)
-        if state.get("stage") == "error":
-            raise RobotUpdateError(f"{state.get('error', 'update error')}: {message}")
-        if state.get("stage") == "done":
-            break
-        time.sleep(2)
-    else:
-        raise RobotUpdateError("等待系统写入超时，请检查设备更新状态")
-    _change(task_id, stage="committing", message="提交更新")
-    client.commit(token)
-    _change(task_id, stage="rebooting", message="等待设备重启上线")
-    client.restart()
-    online = client.wait_for_boot(900, 5, health.get("bootId"))
-    expected = metadata["openembedded_version"]
-    actual = str(online.get("systemVersion", ""))
-    expected_api = metadata["opentrons_api_version"]
-    actual_api = str(online.get("apiServerVersion", ""))
-    if actual != expected or actual_api != expected_api:
-        raise RobotUpdateError(
-            f"重启后版本不匹配: 系统预期 {expected}，实际 {actual or 'unknown'}; "
-            f"API 预期 {expected_api}，实际 {actual_api or 'unknown'}"
+def _install(task_id: str, path: Path, port: int) -> None:
+    try:
+        _change(task_id, status="running", stage="checking", message="检查镜像和设备")
+        metadata = _validate_archive(path, path.name)
+        client = RobotUpdateClient(
+            Endpoint("http", _TASKS[task_id]["ip"], port),
+            on_progress=lambda sent, total, pct: _change(task_id, progress=pct, message=f"上传镜像 {pct}%"),
         )
-    _change(task_id, status="success", stage="done", progress=100,
-            message=f"升级完成: {actual}", log=f"重启验证成功: {actual}", finished_at=_now())
-
-
-def _install(task_id: str, path: Path, port: int, retries: int = 1) -> None:
-    attempts = max(1, int(retries))
-    last_error: Exception | None = None
-    for attempt in range(1, attempts + 1):
-        try:
-            if attempt > 1:
-                _change(
-                    task_id,
-                    status="running",
-                    stage="checking",
-                    progress=0,
-                    message=f"网络异常，正在第 {attempt}/{attempts} 次重试",
-                    log=f"开始第 {attempt} 次重试",
-                    finished_at=None,
-                )
-                time.sleep(min(15, 3 * attempt))
-            _install_once(task_id, path, port)
-            return
-        except Exception as exc:
-            last_error = exc
-            if attempt < attempts and _retryable_install_error(exc):
-                _change(task_id, log=f"第 {attempt} 次升级失败: {exc}")
-                continue
-            break
-    _change(
-        task_id,
-        status="failed",
-        message=str(last_error or "升级失败"),
-        log=str(last_error or "升级失败"),
-        finished_at=_now(),
-    )
+        health = client.health()
+        if health.get("robotModel") != EXPECTED_ROBOT_MODEL:
+            raise RobotUpdateError(f"不支持的设备型号: {health.get('robotModel', 'unknown')}")
+        _change(task_id, log=f"当前系统: {health.get('systemVersion', 'unknown')}")
+        token = str(client.begin()["token"])
+        _change(task_id, stage="uploading", message="上传镜像")
+        client.upload(token, path)
+        _change(task_id, stage="installing", progress=None, message="写入系统")
+        deadline = time.monotonic() + 1800
+        while time.monotonic() < deadline:
+            state = client.status(token)
+            message = format_status(state)
+            _change(task_id, message=message, log=message)
+            if state.get("stage") == "error":
+                raise RobotUpdateError(f"{state.get('error', 'update error')}: {message}")
+            if state.get("stage") == "done":
+                break
+            time.sleep(2)
+        else:
+            raise RobotUpdateError("等待系统写入超时，请检查设备更新状态")
+        _change(task_id, stage="committing", message="提交更新")
+        client.commit(token)
+        _change(task_id, stage="rebooting", message="等待设备重启上线")
+        client.restart()
+        online = client.wait_for_boot(900, 5, health.get("bootId"))
+        expected = metadata["openembedded_version"]
+        actual = str(online.get("systemVersion", ""))
+        expected_api = metadata["opentrons_api_version"]
+        actual_api = str(online.get("apiServerVersion", ""))
+        if actual != expected or actual_api != expected_api:
+            raise RobotUpdateError(
+                f"重启后版本不匹配: 系统预期 {expected}，实际 {actual or 'unknown'}; "
+                f"API 预期 {expected_api}，实际 {actual_api or 'unknown'}"
+            )
+        _change(task_id, status="success", stage="done", progress=100,
+                message=f"升级完成: {actual}", log=f"重启验证成功: {actual}", finished_at=_now())
+    except Exception as exc:
+        _change(task_id, status="failed", message=str(exc), log=str(exc), finished_at=_now())
 
 
 def parse_download_url(url: str) -> str:

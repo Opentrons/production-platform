@@ -35,10 +35,6 @@ from modules.robots.robots import (
     shutdown_robot_service,
     start_robot_scan_scheduler,
 )
-from modules.robots.software_management import (
-    start_software_upgrade_scheduler,
-    stop_software_upgrade_scheduler,
-)
 from modules.uploads.handler.drivers.google_drive import (
     GoogleDriveDriver,
     refresh_best_proxy_config,
@@ -123,7 +119,6 @@ async def lifespan(_: FastAPI):
         fail_interrupted_diagnostic_log_downloads()
         resume_pending_diagnostic_log_cleanups()
     start_robot_scan_scheduler()
-    start_software_upgrade_scheduler()
     google_proxy_manager.start()
     if business_persistence_available or IS_DEV_ENV:
         start_health_refresh_scheduler()
@@ -181,7 +176,6 @@ async def lifespan(_: FastAPI):
         stop_information_refresh_scheduler()
         stop_health_refresh_scheduler()
         google_proxy_manager.stop()
-        stop_software_upgrade_scheduler()
         shutdown_robot_service()
         shutdown_diagnostic_log_service()
         shutdown_upload_service()
