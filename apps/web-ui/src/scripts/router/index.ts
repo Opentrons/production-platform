@@ -165,6 +165,12 @@ const routes: RouteRecordRaw[] = [
     meta: productionTestingMeta,
   },
   {
+    path: '/devices/software',
+    name: 'DeviceSoftware',
+    component: () => import('@/views/devices/SoftwareManagementView.vue'),
+    meta: productionTestingMeta,
+  },
+  {
     path: '/devices/logs',
     name: 'robot-logs',
     component: () => import('@/views/devices/RobotLogsView.vue'),
