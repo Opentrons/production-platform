@@ -193,8 +193,12 @@ const fixture = computed(() => tr(['z_leveling_test', 'ch8_leveling_test'].inclu
 const rows = computed(() => job.value?.result?.measurements ?? [])
 const passed = computed(() => rows.value.filter(row => row.pass).length)
 const adjustment = computed(() => job.value?.result?.adjustment_diff_mm)
-const verdict = computed(() => job.value?.status === 'succeeded' && typeof job.value.result?.passed === 'boolean'
-  ? (job.value.result.passed ? 'PASS' : 'FAIL') : '')
+const verdict = computed(() => {
+  const current = job.value
+  return current && current.status !== 'cancelled' && ['succeeded', 'failed'].includes(current.status)
+    && typeof current.result?.passed === 'boolean'
+    ? (current.result.passed ? 'PASS' : 'FAIL') : ''
+})
 const running = computed(() => active(job.value?.status))
 const locked = computed(() => busy.value || discovering.value || running.value)
 const validIp = computed(() => /^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(form.robot_ip)

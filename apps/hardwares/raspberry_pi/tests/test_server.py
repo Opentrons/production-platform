@@ -131,3 +131,16 @@ def test_pause_and_resume_at_controller_checkpoint(client, monkeypatch):
         assert finish(client, path)["status"] == "failed"
     finally:
         release.set()
+
+
+def test_complete_measurements_are_reported_as_fail_not_execution_error(client, monkeypatch):
+    async def completed_but_failing(*args, job):
+        job.result["measurements"] = [{"pass": False}] * server.PROFILES["ch8_leveling_test"]
+        raise RuntimeError("cleanup failed after report completion")
+
+    monkeypatch.setattr(server, "run_test", completed_but_failing)
+    response = client.post(RUN, json=dict(BODY, test="ch8_leveling_test"))
+    state = finish(client, "/api/v1/leveling/jobs/" + response.json()["job_id"])
+    assert state["status"] == "succeeded"
+    assert state["result"]["passed"] is False
+    assert state["error"] == ""

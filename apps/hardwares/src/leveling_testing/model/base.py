@@ -337,7 +337,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point + Point(x=0, y=0, z=step)
         await self._hardware(
-            f"move up {step}",
+            f"move up {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
@@ -350,7 +350,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point - Point(x=0, y=0, z=step)
         await self._hardware(
-            f"move down {step}",
+            f"move down {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
@@ -363,7 +363,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point - Point(x=step, y=0, z=0)
         await self._hardware(
-            f"move left {step}",
+            f"move left {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
@@ -376,7 +376,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point + Point(x=step, y=0, z=0)
         await self._hardware(
-            f"move right {step}",
+            f"move right {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
@@ -389,7 +389,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point + Point(x=0, y=step, z=0)
         await self._hardware(
-            f"move forward {step}",
+            f"move forward {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:
@@ -407,7 +407,7 @@ class LevelingBase(ABC):
             return NotImplemented
         new_point = self.current_point - Point(x=0, y=step, z=0)
         await self._hardware(
-            f"move back {step}",
+            f"move back {step:.3f}",
             lambda: self.maintenance_api.move_to(new_point._asdict(), self.slot_config.mount),
         )
         if self.simulate and self.laser is not None:

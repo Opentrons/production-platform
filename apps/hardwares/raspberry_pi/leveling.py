@@ -15,6 +15,7 @@ from .usb_fixture import open_fixtures
 
 class PiFixtures:
     job = None
+    _cleanup_mode = False
 
     def update_slot_config(self, test_name, mount, slot_name, direction):
         super().update_slot_config(test_name, mount, slot_name, direction)
@@ -39,7 +40,8 @@ class PiFixtures:
     async def _hardware(self, action, func):
         if not self.job:
             return await super()._hardware(action, func)
-        self.job.check()
+        if not self._cleanup_mode:
+            self.job.check()
         self.job.log(action)
         return await func()
 
@@ -78,6 +80,9 @@ class PiFixtures:
         return values, round(difference, 3)
 
     async def cleanup(self):
+        self._cleanup_mode = True
+        if self.job:
+            self.job.log("Test ended; moving to unload position")
         try:
             await self.move_to_unload_position()
         except Exception as exc:
@@ -96,10 +101,10 @@ class PiFixtures:
             ui.warning(ui.bilingual(f"Laser cleanup failed: {exc}", "清理激光传感器失败"))
 
     async def move_to_unload_position(self):
-        await self.home()
+        await super().home()
         unload_config = get_slot_config(TestNameLeveling.Z_Leveling, Mount.RIGHT, SlotName.C2, Direction.Z)
         safe_point = unload_config.point.replace({"z": self.z_position})
-        await self._hardware(
+        await super()._hardware(
             "move right to C2 safe Z",
             lambda: self.maintenance_api.move_to(safe_point._asdict(), Mount.RIGHT),
         )
@@ -148,12 +153,14 @@ async def run_test(
     workflow.job = job
     if not simulate:
         workflow.build_reader()
-    await workflow.run()
-    if job is not None:
-        try:
-            job.report_csv = Path(workflow.report.file_name).read_bytes().decode("utf-8")
-        except (OSError, UnicodeError) as exc:
-            job.log(f"CSV unavailable: {exc}")
+    try:
+        await workflow.run()
+    finally:
+        if job is not None:
+            try:
+                job.report_csv = Path(workflow.report.file_name).read_bytes().decode("utf-8")
+            except (OSError, UnicodeError) as exc:
+                job.log(f"CSV unavailable: {exc}")
     return workflow.report.final_status
 
 

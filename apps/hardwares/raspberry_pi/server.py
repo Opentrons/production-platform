@@ -135,9 +135,16 @@ class Job:
                 self.log(status)
         except Exception as exc:
             with self.lock:
-                self.data.update(status="cancelled" if self.cancelled.is_set() else "failed", error=str(exc)[:500])
-                self.result["passed"] = False
-                self.log(self.data["error"])
+                complete = len(self.result["measurements"]) == self.data["total_points"]
+                if complete and not self.cancelled.is_set():
+                    self.data.update(status="succeeded", error="")
+                    self.result["passed"] = False
+                    self.data["report_csv"] = self.report_csv
+                    self.log(f"FAIL · {exc}")
+                else:
+                    self.data.update(status="cancelled" if self.cancelled.is_set() else "failed", error=str(exc)[:500])
+                    self.result["passed"] = False
+                    self.log(self.data["error"])
 
 
 def create_app(simulate=False, ports=None):

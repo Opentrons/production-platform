@@ -115,7 +115,10 @@ const total = ref(0)
 const error = ref('')
 const time = (value?: string) => value ? new Date(value).toLocaleString() : '—'
 const profile = (key: Profile) => profiles[key]
-const verdict = (item: HistoryItem) => item.status === 'succeeded' ? (item.passed ? 'PASS' : 'FAIL') : tr(item.status)
+const verdict = (item: HistoryItem) => {
+  if (item.status !== 'cancelled' && typeof item.passed === 'boolean') return item.passed ? 'PASS' : 'FAIL'
+  return tr(item.status)
+}
 const tone = (item: HistoryItem) => item.active ? 'primary' : item.status === 'cancelled' ? 'info'
   : item.passed ? 'success' : 'danger'
 let generation = 0
