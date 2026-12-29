@@ -56,15 +56,24 @@ class TestExecutionSshError(RuntimeError):
     pass
 
 
-def build_remote_test_command(command: str, working_directory: str) -> str:
-    """Run a test command from the robot's hardware-testing project root."""
+def build_remote_test_command(command: str, working_directory: str, home_directory: str) -> str:
+    """Run a test command with writable robot configuration paths."""
     normalized_command = (command or "").strip()
     if not normalized_command:
         raise ValueError("测试命令不能为空")
     normalized_directory = (working_directory or "").strip()
     if not normalized_directory:
         raise ValueError("测试工作目录不能为空")
-    return f"cd {shlex.quote(normalized_directory)} && exec {normalized_command}"
+    normalized_home = (home_directory or "").strip()
+    if not normalized_home:
+        raise ValueError("测试配置目录不能为空")
+    return (
+        f"mkdir -p {shlex.quote(normalized_home)} && "
+        f"cd {shlex.quote(normalized_directory)} && "
+        f"HOME={shlex.quote(normalized_home)} "
+        f"XDG_CONFIG_HOME={shlex.quote(normalized_home + '/.config')} "
+        f"exec {normalized_command}"
+    )
 
 
 @dataclass
@@ -332,7 +341,13 @@ class TestExecutionManager:
             if run.device_terminal:
                 channel.invoke_shell()
             else:
-                channel.exec_command(build_remote_test_command(command, setting.ROBOT_TEST_WORKING_DIRECTORY))
+                channel.exec_command(
+                    build_remote_test_command(
+                        command,
+                        setting.ROBOT_TEST_WORKING_DIRECTORY,
+                        setting.ROBOT_TEST_HOME,
+                    )
+                )
             with self._lock:
                 if run.status not in ACTIVE:
                     return

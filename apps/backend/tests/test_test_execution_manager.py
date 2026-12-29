@@ -28,21 +28,37 @@ def test_build_remote_test_command_sets_robot_working_directory() -> None:
         build_remote_test_command(
             "python3 -m hardware_testing.scripts.jaw_lifetime",
             "/opt/opentrons-robot-server",
+            "/data/production-testing",
         )
-        == "cd /opt/opentrons-robot-server && exec python3 -m hardware_testing.scripts.jaw_lifetime"
+        == (
+            "mkdir -p /data/production-testing && "
+            "cd /opt/opentrons-robot-server && "
+            "HOME=/data/production-testing "
+            "XDG_CONFIG_HOME=/data/production-testing/.config "
+            "exec python3 -m hardware_testing.scripts.jaw_lifetime"
+        )
     )
 
 
-def test_build_remote_test_command_quotes_working_directory() -> None:
-    assert build_remote_test_command("echo 'hello world'", "/tmp/hardware testing") == (
-        "cd '/tmp/hardware testing' && exec echo 'hello world'"
+def test_build_remote_test_command_quotes_paths() -> None:
+    assert build_remote_test_command("echo 'hello world'", "/tmp/hardware testing", "/data/test home") == (
+        "mkdir -p '/data/test home' && "
+        "cd '/tmp/hardware testing' && "
+        "HOME='/data/test home' "
+        "XDG_CONFIG_HOME='/data/test home/.config' "
+        "exec echo 'hello world'"
     )
 
 
-@pytest.mark.parametrize("command, working_directory", [("", "/tmp"), ("echo ok", "")])
-def test_build_remote_test_command_rejects_missing_values(command: str, working_directory: str) -> None:
+@pytest.mark.parametrize(
+    "command, working_directory, home_directory",
+    [("", "/tmp", "/data/test"), ("echo ok", "", "/data/test"), ("echo ok", "/tmp", "")],
+)
+def test_build_remote_test_command_rejects_missing_values(
+    command: str, working_directory: str, home_directory: str
+) -> None:
     with pytest.raises(ValueError):
-        build_remote_test_command(command, working_directory)
+        build_remote_test_command(command, working_directory, home_directory)
 
 
 def _make_flow_run() -> tuple[ExecutionManager, ExecutionRunResponse, str, str, str]:

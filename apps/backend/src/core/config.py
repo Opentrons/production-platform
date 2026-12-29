@@ -595,6 +595,10 @@ ROBOT_TEST_WORKING_DIRECTORY = os.getenv(
     "PRODUCTION_PLATFORM_ROBOT_TEST_WORKING_DIRECTORY",
     "/opt/opentrons-robot-server",
 ).strip() or "/opt/opentrons-robot-server"
+ROBOT_TEST_HOME = os.getenv(
+    "PRODUCTION_PLATFORM_ROBOT_TEST_HOME",
+    "/data/production-testing",
+).strip() or "/data/production-testing"
 ROBOT_SCAN_INTERVAL_SECONDS = int(os.getenv("PRODUCTION_PLATFORM_ROBOT_SCAN_INTERVAL_SECONDS", "180"))
 ROBOT_SCAN_CONNECT_TIMEOUT_SECONDS = float(
     os.getenv("PRODUCTION_PLATFORM_ROBOT_SCAN_CONNECT_TIMEOUT_SECONDS", "0.5")
