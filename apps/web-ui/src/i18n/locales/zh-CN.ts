@@ -1741,11 +1741,17 @@ export default {
     deviceDeleted: '设备已删除',
   },
   testTree: {
+    actions: '{name} 的操作', editProduct: '编辑产品', editType: '编辑测试类型', editCase: '编辑测试用例',
+    removeConfirm: '确定删除“{name}”吗？', archiveConfirm: '确定删除“{name}”吗？用例将归档，运行历史会保留。',
+    nonEmptyProduct: '请先删除产品下的测试类型。', nonEmptyType: '请先移除该类型下的用例。',
+    conflict: '名称已存在或目录已变化，请刷新后重试。', saved: '修改已保存', removed: '已删除',
+    saveFirst: '当前用例有未保存的修改，请先保存。', running: '请先结束当前测试。',
     title: '测试管理', createProduct: '新建产品', createHint: '点击右上角创建产品', createType: '新建测试类型',
     noTypes: '还没有测试类型', caseCount: '{count} 个用例', createCase: '新建测试用例', noCases: '还没有用例',
   },
   testManagement: {
     previousPage: '上一页', nextPage: '下一页',
+    historyFilters: { product: '全部产品', type: '全部测试类型', status: '全部状态', mode: '全部模式' },
     history: '运行历史', resume: '继续交互', viewOutput: '查看输出', noRuns: '暂无运行记录', currentNode: '当前节点',
     terminalIdle: '请选择 Robot，点击“运行”启动测试。', reconnecting: '正在重新连接…', truncated: '较早的输出已截断',
     saveBeforeRun: '请先保存当前用例的修改。', connecting: '连接中',

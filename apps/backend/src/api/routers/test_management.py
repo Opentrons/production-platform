@@ -70,6 +70,40 @@ async def create_test_type(product_id: str, payload: TestTypeCreate):
     return test_type
 
 
+@router.put("/test-products", status_code=204)
+def rename_test_product(payload: TestProductCreate) -> Response:
+    try:
+        if not test_case_service.rename_product(payload):
+            raise HTTPException(status_code=404, detail="Product not found")
+    except TestCaseValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(status_code=204)
+
+
+@router.delete("/test-products", status_code=204)
+def delete_test_product(product_id: str) -> Response:
+    if not test_case_service.delete_product(product_id):
+        raise HTTPException(status_code=409, detail="Product is not empty or no longer exists")
+    return Response(status_code=204)
+
+
+@router.put("/test-products/{product_id}/types", status_code=204)
+def rename_test_type(product_id: str, test_type: str, payload: TestTypeCreate) -> Response:
+    try:
+        if not test_case_service.rename_type(product_id, test_type, payload):
+            raise HTTPException(status_code=409, detail="Test type already exists or no longer available")
+    except TestCaseValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(status_code=204)
+
+
+@router.delete("/test-products/{product_id}/types", status_code=204)
+def delete_test_type(product_id: str, test_type: str) -> Response:
+    if not test_case_service.delete_type(product_id, test_type):
+        raise HTTPException(status_code=409, detail="Test type is not empty or no longer exists")
+    return Response(status_code=204)
+
+
 @router.get("/test-cases", response_model=TestCaseListResponse)
 async def get_test_cases(
     product_id: str | None = None,
@@ -143,6 +177,11 @@ def active_canvas(run: TestExecutionRunResponse = Depends(owned_run)):
         raise HTTPException(409, "No active canvas execution")
 
 
+@router.get("/test-execution/history-filters")
+def test_execution_history_filters(owner: str = Depends(execution_user)) -> list[dict[str, str]]:
+    return test_execution_manager.history_filters(owner)
+
+
 @router.get("/test-execution/runs", response_model=list[ExecutionSummary])
 def test_execution_history(
     owner: str = Depends(execution_user),
@@ -151,8 +190,13 @@ def test_execution_history(
     status: str | None = Query(None),
     mode: str | None = Query(None),
     search: str | None = Query(None),
+    product_name: str | None = Query(None),
+    test_type: str | None = Query(None),
 ):
-    return test_execution_manager.history(owner, offset=offset, limit=limit, status=status, mode=mode, search=search)
+    return test_execution_manager.history(
+        owner, offset=offset, limit=limit, status=status, mode=mode, search=search,
+        product_name=product_name, test_type=test_type,
+    )
 
 
 @router.post("/robots/{ip}/control/terminal", response_model=TestExecutionRunResponse)

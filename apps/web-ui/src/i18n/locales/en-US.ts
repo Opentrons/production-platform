@@ -1741,11 +1741,17 @@ export default {
     deviceDeleted: 'Device deleted',
   },
   testTree: {
+    actions: 'Actions for {name}', editProduct: 'Edit Product', editType: 'Edit Test Type', editCase: 'Edit Test Case',
+    removeConfirm: 'Delete “{name}”?', archiveConfirm: 'Delete “{name}”? The case will be archived and run history retained.',
+    nonEmptyProduct: 'Remove the test types in this product first.', nonEmptyType: 'Remove the cases in this type first.',
+    conflict: 'The name already exists or the tree changed. Refresh and try again.', saved: 'Changes saved', removed: 'Deleted',
+    saveFirst: 'Save your changes to the current case first.', running: 'End the current test first.',
     title: 'Test Management', createProduct: 'Create Product', createHint: 'Use the top-right button to create a product', createType: 'Create Test Type',
     noTypes: 'No test types', caseCount: '{count} cases', createCase: 'Create Test Case', noCases: 'No cases',
   },
   testManagement: {
     previousPage: 'Previous', nextPage: 'Next',
+    historyFilters: { product: 'All products', type: 'All test types', status: 'All statuses', mode: 'All modes' },
     history: 'Run History', resume: 'Resume', viewOutput: 'View Output', noRuns: 'No test runs yet', currentNode: 'Current node',
     terminalIdle: 'Select a Robot and click Run to start the test.', reconnecting: 'Reconnecting…', truncated: 'Earlier output was truncated',
     saveBeforeRun: 'Save your changes to the current case first.', connecting: 'Connecting',

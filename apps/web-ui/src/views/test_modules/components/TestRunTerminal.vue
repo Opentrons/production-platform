@@ -12,16 +12,18 @@
         :content="t(isExpanded ? 'testManagement.restoreTerminal' : 'testManagement.expandTerminal')"
         placement="left"
       >
-        <el-button
+        <button
+          type="button"
           class="terminal-size-button"
-          :icon="isExpanded ? ScaleToOriginal : FullScreen"
-          circle
-          text
+          :aria-label="t(isExpanded ? 'testManagement.restoreTerminal' : 'testManagement.expandTerminal')"
           @click="toggleExpanded"
-        />
+        >
+          <Minimize2 v-if="isExpanded" :size="16" aria-hidden="true" />
+          <Maximize2 v-else :size="16" aria-hidden="true" />
+        </button>
       </el-tooltip>
     </header>
-    <div ref="host" class="screen" :class="{ standalone: deviceTerminal }"></div>
+    <div ref="host" class="screen"></div>
   </section>
   <div v-if="isExpanded" class="terminal-backdrop" @click="isExpanded = false"></div>
 </template>
@@ -30,7 +32,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { FullScreen, ScaleToOriginal } from '@element-plus/icons-vue'
+import { Maximize2, Minimize2 } from '@lucide/vue'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
@@ -206,15 +208,25 @@ header {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 10px 14px;
+  padding: 4px 8px 4px 12px;
   color: #bdcfdf;
   background: #1b2b40;
   font-size: 12px;
   white-space: nowrap;
 }
 .terminal-size-button {
+  display: grid;
+  place-items: center;
   flex: 0 0 auto;
-  color: #bdcfdf;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
 .terminal-size-button:hover,
 .terminal-size-button:focus-visible {
@@ -229,12 +241,10 @@ code {
 .running, .passed { color: #72e2bf; }
 .error, .timeout, .failed { color: #ffa39b; }
 .screen {
-  height: 100%;
+  min-width: 0;
   min-height: 0;
-  margin: 12px;
-}
-.standalone {
-  grid-row: 1 / -1;
+  margin: 8px 12px;
+  overflow: hidden;
 }
 .terminal-backdrop {
   position: fixed;

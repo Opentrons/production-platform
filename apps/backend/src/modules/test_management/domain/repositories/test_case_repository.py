@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -51,6 +52,31 @@ class TestCaseRepository:
         document["owner_id"] = run.owner_id
         self._history().replace_one({"_id": run.id}, document, upsert=True)
 
+    def _fill_execution_labels(self, rows: list[dict[str, Any]]) -> None:
+        missing = {row["case_id"] for row in rows if not row.get("product_name") or not row.get("test_type")}
+        if not missing:
+            return
+        cases = {
+            case["id"]: case for case in self._collection().find(
+                {"id": {"$in": list(missing)}}, {"id": 1, "product_name": 1, "test_type": 1}
+            )
+        }
+        for row in rows:
+            case = cases.get(row["case_id"], {})
+            for field in ("product_name", "test_type"):
+                row[field] = row.get(field) or case.get(field)
+
+    def execution_filters(self, owner_id: str) -> set[tuple[str, str]]:
+        groups = self._history().aggregate([
+            {"$match": {"owner_id": owner_id}},
+            {"$group": {"_id": {
+                "case_id": "$case_id", "product_name": "$product_name", "test_type": "$test_type",
+            }}},
+        ])
+        rows = [group["_id"] for group in groups]
+        self._fill_execution_labels(rows)
+        return {(row.get("product_name") or "", row.get("test_type") or "") for row in rows}
+
     def list_executions(
         self,
         owner_id: str,
@@ -61,15 +87,24 @@ class TestCaseRepository:
         status: str | None = None,
         mode: str | None = None,
         search: str | None = None,
+        product_name: str | None = None,
+        test_type: str | None = None,
     ) -> list[ExecutionSummary]:
-        query = {"owner_id": owner_id, "_id": {"$nin": exclude_ids}}
+        query: dict[str, Any] = {"owner_id": owner_id, "_id": {"$nin": exclude_ids}}
         if status:
             query["status"] = status
         if mode:
             query["mode"] = mode
+        for field, value in (("product_name", product_name), ("test_type", test_type)):
+            if value:
+                case_ids = self._collection().distinct("id", {field: value})
+                query.setdefault("$and", []).append({"$or": [
+                    {field: value},
+                    {field: {"$in": [None, ""]}, "case_id": {"$in": case_ids}},
+                ]})
         if search and search.strip():
             query["$or"] = [
-                {field: {"$regex": search.strip(), "$options": "i"}}
+                {field: {"$regex": re.escape(search.strip()), "$options": "i"}}
                 for field in ("case_name", "product_name", "test_type", "device_ip")
             ]
         cursor = (
@@ -78,19 +113,9 @@ class TestCaseRepository:
             .skip(offset)
             .limit(limit)
         )
-        records: list[ExecutionSummary] = []
-        for item in cursor:
-            item.pop("_id", None)
-            if not item.get("product_name") or not item.get("test_type"):
-                case = self._collection().find_one(
-                    {"id": item.get("case_id")},
-                    {"_id": 0, "product_name": 1, "test_type": 1},
-                )
-                if case:
-                    item.setdefault("product_name", case.get("product_name"))
-                    item.setdefault("test_type", case.get("test_type"))
-            records.append(ExecutionSummary(**item))
-        return records
+        rows = list(cursor)
+        self._fill_execution_labels(rows)
+        return [ExecutionSummary(**row) for row in rows]
 
     def get_execution(self, owner_id: str, run_id: str) -> TestExecutionRunResponse | None:
         document = self._history().find_one({"_id": run_id, "owner_id": owner_id})
@@ -214,6 +239,52 @@ class TestCaseRepository:
             )
         return TestType(product_id=product_id, test_type=payload.test_type, created_at=now, updated_at=now)
 
+    def rename_product(self, product_id: str, name: str) -> bool:
+        now = datetime.now(timezone.utc)
+        result = self._catalog_collection().update_one(
+            {"product_id": product_id},
+            {"$set": {"product_name": name, "updated_at": now}},
+        )
+        if not result.matched_count:
+            return False
+        self._collection().update_many(
+            {"product_id": product_id, "product_name": {"$ne": name}, "status": {"$ne": "archived"}},
+            {"$set": {"product_name": name, "updated_at": now}, "$inc": {"revision": 1}},
+        )
+        return True
+
+    def rename_type(self, product_id: str, old: str, new: str) -> bool:
+        now = datetime.now(timezone.utc)
+        result = self._catalog_collection().update_one(
+            {"product_id": product_id, "types.test_type": old,
+             "types": {"$not": {"$elemMatch": {"test_type": new}}}},
+            {"$set": {"types.$.test_type": new, "types.$.updated_at": now, "updated_at": now}},
+        )
+        if not result.matched_count:
+            return False
+        self._collection().update_many(
+            {"product_id": product_id, "test_type": old, "status": {"$ne": "archived"}},
+            {"$set": {"test_type": new, "updated_at": now}, "$inc": {"revision": 1}},
+        )
+        return True
+
+    def delete_empty_product(self, product_id: str) -> bool:
+        if self._collection().find_one({"product_id": product_id, "status": {"$ne": "archived"}}):
+            return False
+        result = self._catalog_collection().delete_one({"product_id": product_id, "types": {"$size": 0}})
+        return bool(result.deleted_count)
+
+    def delete_empty_type(self, product_id: str, test_type: str) -> bool:
+        if self._collection().find_one(
+            {"product_id": product_id, "test_type": test_type, "status": {"$ne": "archived"}}
+        ):
+            return False
+        result = self._catalog_collection().update_one(
+            {"product_id": product_id, "types.test_type": test_type},
+            {"$pull": {"types": {"test_type": test_type}}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+        )
+        return bool(result.modified_count)
+
     def list_cases(
         self,
         *,
@@ -236,7 +307,10 @@ class TestCaseRepository:
         return self._from_doc(self._collection().find_one({"id": case_id}, {"_id": 0}))
 
     def create_case(self, payload: TestCaseCreate) -> TestCase:
-        self.create_product(TestProductCreate(product_id=payload.product_id, product_name=payload.product_name))
+        product = self.get_product(payload.product_id)
+        if product is None:
+            product = self.create_product(TestProductCreate(product_id=payload.product_id, product_name=payload.product_name))
+        payload = payload.model_copy(update={"product_name": product.product_name})
         self.create_type(payload.product_id, TestTypeCreate(test_type=payload.test_type))
         test_case = TestCase(**dump_model(payload))
         self._collection().insert_one(dump_model(test_case))

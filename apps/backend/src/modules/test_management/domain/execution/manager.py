@@ -282,6 +282,20 @@ class TestExecutionManager:
             self._complete_run_locked(run_id, run, "stopped", "用户停止测试")
             return run
 
+    def history_filters(self, owner_id: str) -> list[dict[str, str]]:
+        with self._lock:
+            self._prune_completed_runs_locked()
+            pairs = {
+                (run.product_name or "", run.test_type or "")
+                for run in self._runs.values() if run.owner_id == owner_id and not run.device_terminal
+            }
+        if self._repository:
+            pairs.update(self._repository.execution_filters(owner_id))
+        return [
+            {"product_name": product, "test_type": kind}
+            for product, kind in sorted(pairs) if product or kind
+        ]
+
     def history(
         self,
         owner_id: str,
@@ -291,45 +305,41 @@ class TestExecutionManager:
         status: str | None = None,
         mode: str | None = None,
         search: str | None = None,
+        product_name: str | None = None,
+        test_type: str | None = None,
     ) -> list[ExecutionSummary]:
+        keyword = (search or "").strip().lower()
         with self._lock:
             self._prune_completed_runs_locked()
+            local_runs = [run for run in self._runs.values() if run.owner_id == owner_id and not run.device_terminal]
             records = [
                 ExecutionSummary(**run.model_dump(include=set(ExecutionSummary.model_fields)))
-                for run in self._runs.values() if run.owner_id == owner_id and not run.device_terminal
+                for run in local_runs
+                if (not status or run.status == status)
+                and (not mode or run.mode == mode)
+                and (not product_name or run.product_name == product_name)
+                and (not test_type or run.test_type == test_type)
+                and (not keyword or any(keyword in (value or "").lower() for value in (
+                    run.case_name, run.product_name, run.test_type, run.device_ip,
+                )))
             ]
         if self._repository:
             saved_offset = max(0, offset - len(records))
             try:
                 records.extend(self._repository.list_executions(
                     owner_id,
-                    exclude_ids=[run.id for run in records],
+                    exclude_ids=[run.id for run in local_runs],
                     offset=saved_offset,
                     limit=offset - saved_offset + limit,
                     status=status,
                     mode=mode,
                     search=search,
+                    product_name=product_name,
+                    test_type=test_type,
                 ))
                 offset -= saved_offset
             except Exception:
                 logger.exception("Unable to load saved execution history")
-        normalized_search = (search or "").strip().lower()
-        records = [
-            record for record in records
-            if (not status or record.status == status)
-            and (not mode or record.mode == mode)
-            and (
-                not normalized_search
-                or normalized_search in " ".join(
-                    value.lower() for value in (
-                        record.case_name,
-                        record.product_name or "",
-                        record.test_type or "",
-                        record.device_ip or "",
-                    )
-                )
-            )
-        ]
         records.sort(key=lambda item: (item.status in ACTIVE, item.created_at, item.id), reverse=True)
         return records[offset:offset + limit]
 

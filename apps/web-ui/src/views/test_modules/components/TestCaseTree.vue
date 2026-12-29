@@ -2,8 +2,8 @@
   <div class="test-case-tree">
     <header class="tree-head">
       <div>
-        <p>Collections</p>
         <h2>{{ t('testTree.title') }}</h2>
+        <p>Collections</p>
       </div>
       <div class="tree-actions">
         <el-tooltip :content="t('testManagement.history')" placement="bottom">
@@ -38,15 +38,20 @@
             </el-icon>
             <el-icon><Box /></el-icon>
             <span class="row-text">
-              <strong>{{ product.product_name }}</strong>
+              <strong :title="product.product_name">{{ product.product_name }}</strong>
               <small>{{ product.product_id }}</small>
             </span>
           </button>
           <el-tooltip :content="t('testTree.createType')" placement="right">
-            <button class="row-action" type="button" @click="$emit('create-type', product)">
+            <button class="row-action" type="button" :aria-label="t('testTree.createType')" @click="$emit('create-type', product)">
               <el-icon><Plus /></el-icon>
             </button>
           </el-tooltip>
+          <TreeRowMenu
+            :name="product.product_name"
+            @edit="$emit('edit-product', product)"
+            @delete="$emit('delete-product', product)"
+          />
         </div>
 
         <template v-if="isProductExpanded(product.product_id)">
@@ -65,30 +70,40 @@
                 </el-icon>
                 <el-icon><Collection /></el-icon>
                 <span class="row-text">
-                  <strong>{{ group.test_type }}</strong>
+                  <strong :title="group.test_type">{{ group.test_type }}</strong>
                   <small>{{ t('testTree.caseCount', { count: group.total }) }}</small>
                 </span>
               </button>
               <el-tooltip :content="t('testTree.createCase')" placement="right">
-                <button class="row-action" type="button" @click="$emit('create-case', product, group.test_type)">
+                <button class="row-action" type="button" :aria-label="t('testTree.createCase')" @click="$emit('create-case', product, group.test_type)">
                   <el-icon><Plus /></el-icon>
                 </button>
               </el-tooltip>
+              <TreeRowMenu
+                :name="group.test_type"
+                @edit="$emit('edit-type', product, group.test_type)"
+                @delete="$emit('delete-type', product, group)"
+              />
             </div>
 
             <template v-if="isTypeExpanded(product.product_id, group.test_type)">
               <div v-if="group.cases.length === 0" class="tree-hint is-type">{{ t('testTree.noCases') }}</div>
-              <button
+              <div
                 v-for="item in group.cases"
                 :key="item.id"
                 class="case-row"
                 :class="{ 'is-active': item.id === selectedId }"
-                type="button"
-                @click="$emit('select-case', item.id)"
               >
-                <span class="case-status" :class="`is-${item.status}`"></span>
-                <span class="case-name">{{ item.name }}</span>
-              </button>
+                <button class="case-select" type="button" :title="item.name" @click="$emit('select-case', item.id)">
+                  <span class="case-status" :class="`is-${item.status}`"></span>
+                  <span class="case-name">{{ item.name }}</span>
+                </button>
+                <TreeRowMenu
+                  :name="item.name"
+                  @edit="$emit('edit-case', product, item)"
+                  @delete="$emit('delete-case', item)"
+                />
+              </div>
             </template>
           </section>
         </template>
@@ -100,8 +115,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ArrowRight, Box, Collection, FolderOpened, Plus } from '@element-plus/icons-vue'
+import TreeRowMenu from './TreeRowMenu.vue'
 import { History } from '@lucide/vue'
-import type { TestCaseTreeProduct } from '@/scripts/modules/test_modules/testCaseService'
+import type { TestCaseTreeProduct, TestCaseTreeGroup, TestCaseTreeCase } from '@/scripts/modules/test_modules/testCaseService'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -112,6 +128,12 @@ const props = defineProps<{
 }>()
 
 defineEmits<{
+  (event: 'edit-product', product: TestCaseTreeProduct): void
+  (event: 'delete-product', product: TestCaseTreeProduct): void
+  (event: 'edit-type', product: TestCaseTreeProduct, testType: string): void
+  (event: 'delete-type', product: TestCaseTreeProduct, group: TestCaseTreeGroup): void
+  (event: 'edit-case', product: TestCaseTreeProduct, item: TestCaseTreeCase): void
+  (event: 'delete-case', item: TestCaseTreeCase): void
   (event: 'open-history'): void
   (event: 'create-product'): void
   (event: 'create-type', product: TestCaseTreeProduct): void
@@ -215,8 +237,7 @@ function toggleType(productId: string, testType: string) {
 }
 
 .tree-head {
-  height: 64px;
-  flex: 0 0 64px;
+  flex: 0 0 var(--case-header-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -225,11 +246,11 @@ function toggleType(productId: string, testType: string) {
 }
 
 .tree-head p {
-  margin: 0 0 4px;
+  margin: 3px 0 0;
   color: #7a8596;
   font-size: 11px;
   font-weight: 800;
-  line-height: 1;
+  line-height: 15px;
   letter-spacing: 0;
   text-transform: uppercase;
 }
@@ -237,9 +258,9 @@ function toggleType(productId: string, testType: string) {
 .tree-head h2 {
   margin: 0;
   color: #172033;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 750;
-  line-height: 1.2;
+  line-height: 21px;
 }
 
 .tree-actions {
@@ -296,19 +317,21 @@ function toggleType(productId: string, testType: string) {
 }
 
 .tree-product + .tree-product {
-  margin-top: 10px;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid #e3e9f0;
 }
 
 .tree-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 28px;
+  grid-template-columns: minmax(0, 1fr) 26px 28px;
   align-items: center;
   gap: 4px;
 }
 
 .row-main {
   min-width: 0;
-  height: 38px;
+  height: 50px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -337,7 +360,7 @@ function toggleType(productId: string, testType: string) {
 }
 
 .type-row .row-main {
-  height: 32px;
+  height: 46px;
   color: #3f4b5c;
 }
 
@@ -345,7 +368,7 @@ function toggleType(productId: string, testType: string) {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .row-text strong,
@@ -359,17 +382,17 @@ function toggleType(productId: string, testType: string) {
 .row-text strong {
   color: #182132;
   font-size: 13px;
-  line-height: 1.1;
+  line-height: 1.25;
 }
 
 .row-text small {
   color: #7b8494;
   font-size: 11px;
-  line-height: 1.1;
+  line-height: 1.25;
 }
 
 .tree-type {
-  margin-left: 18px;
+  margin: 5px 0 0 16px;
 }
 
 .tree-hint {
@@ -383,18 +406,27 @@ function toggleType(productId: string, testType: string) {
 }
 
 .case-row {
-  width: calc(100% - 18px);
-  height: 30px;
+  margin: 4px 0 0 20px;
+  padding-right: 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px;
+  align-items: center;
+  border-radius: 6px;
+  color: #394556;
+}
+
+.case-select {
+  min-width: 0;
+  height: 38px;
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  margin-left: 18px;
   padding: 0 8px;
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #394556;
+  color: inherit;
   font: inherit;
   font-size: 13px;
   text-align: left;

@@ -204,6 +204,47 @@ def test_history_pages_merge_live_and_saved_cases(monkeypatch: pytest.MonkeyPatc
     assert ids == [live.id] + [f"saved-{index}" for index in reversed(range(205))]
 
 
+def test_history_filters_include_live_and_legacy_cases_before_pagination(monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = CaseRepository()
+    db = mongomock.MongoClient().test_history
+    monkeypatch.setattr(repo, "_database", lambda: db)
+    manager = ExecutionManager(repo)
+    monkeypatch.setattr(routes, "test_execution_manager", manager)
+    _, live, *_ = _make_flow_run()
+    live.product_name = "Flex"
+    live.test_type = "QC"
+    manager._runs[live.id] = live
+    repo._collection().insert_one({"id": live.case_id, "product_name": "Flex", "test_type": "Calibration"})
+    saved = live.model_copy(update={"id": "saved", "status": "passed", "product_name": "Flex Plus"})
+    repo.save_execution(saved)
+    repo.save_execution(saved.model_copy(update={"id": "private", "owner_id": "other", "product_name": "Hidden"}))
+    for index in range(3):
+        repo.save_execution(saved.model_copy(update={
+            "id": f"old-{index}", "product_name": None, "test_type": None,
+            "created_at": live.created_at - timedelta(seconds=index),
+        }))
+    db.test_execution_history.update_one({"_id": "old-0"}, {"$unset": {"product_name": "", "test_type": ""}})
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.execution_user] = lambda: ""
+    with TestClient(app) as browser:
+        assert browser.get("/test-execution/history-filters").json() == [
+            {"product_name": "Flex", "test_type": "Calibration"},
+            {"product_name": "Flex", "test_type": "QC"},
+            {"product_name": "Flex Plus", "test_type": "QC"},
+        ]
+        endpoint = "/test-execution/runs"
+        assert [item["id"] for item in browser.get(endpoint, params={"test_type": "QC"}).json()] == [live.id, "saved"]
+        assert [item["id"] for item in browser.get(endpoint, params={"product_name": "Flex"}).json()] == [
+            live.id, "old-0", "old-1", "old-2",
+        ]
+        params = {"product_name": "Flex", "test_type": "Calibration", "status": "passed", "limit": 1}
+        for index in range(3):
+            page = browser.get(endpoint, params={**params, "offset": index}).json()
+            assert [item["id"] for item in page] == [f"old-{index}"]
+            assert page[0]["test_type"] == "Calibration"
+
+
 def test_device_terminal_is_online_only_private_and_not_saved(monkeypatch: pytest.MonkeyPatch) -> None:
     repo = Mock()
     repo.list_executions.return_value = []
