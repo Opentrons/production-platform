@@ -143,20 +143,31 @@ def test_robot_scan_uses_update_server_serial_fallback(
         def json(self) -> dict:
             return self._payload
 
-    responses = iter(
-        (
-            FakeResponse({"name": "GRAV1", "robot_model": "OT-3 Standard"}),
-            FakeResponse({"serialNumber": "FLXA1020230817003"}),
-        )
-    )
+    def fake_get(url, *args, **kwargs):
+        if url.endswith("/health") and "/server/update/health" not in url:
+            return FakeResponse({"name": "GRAV1", "robot_model": "OT-3 Standard"})
+        if url.endswith("/server/update/health"):
+            return FakeResponse({"serialNumber": "FLXA1020230817003"})
+        if url.endswith("/networking/status"):
+            return FakeResponse({
+                "interfaces": {
+                    "end0": {"ipAddress": "192.168.6.123/24", "type": "ethernet"},
+                    "mlan0": {"ipAddress": "192.168.6.200/24", "type": "wifi"},
+                }
+            })
+        raise AssertionError(url)
+
     monkeypatch.setattr(robots, "_is_port_open", lambda ip, port: True)
-    monkeypatch.setattr(robots.requests, "get", lambda *args, **kwargs: next(responses))
+    monkeypatch.setattr(robots.requests, "get", fake_get)
 
     result = robots.check_robot_health_sync("192.168.6.123")
 
     assert result["serial_number"] == "FLXA1020230817003"
     assert result["service_status"] == "normal"
     assert result["health_fetch_failed"] is False
+    assert result["connection_type"] == "ethernet"
+    assert result["ethernet_ip"] == "192.168.6.123"
+    assert result["wifi_ip"] == "192.168.6.200"
 
 
 def test_robot_scan_uses_serial_formatted_name_but_rejects_alias() -> None:
@@ -171,6 +182,197 @@ def test_robot_scan_uses_serial_formatted_name_but_rejects_alias() -> None:
 
     assert serial_named["serial_number"] == "FLXA3020260808003"
     assert aliased["serial_number"] is None
+
+
+def test_sort_online_robots_prefers_healthy_then_natural_names() -> None:
+    robots_list = [
+        {"ip": "192.168.6.20", "name": None, "service_status": "error"},
+        {"ip": "192.168.6.11", "name": "ABR10", "service_status": "normal"},
+        {"ip": "192.168.6.12", "name": "ABR2", "service_status": "normal"},
+        {"ip": "192.168.6.13", "name": "GRAV6", "service_status": "error"},
+        {"ip": "192.168.6.14", "name": "APRQC1", "service_status": "normal"},
+        {"ip": "192.168.6.15", "name": "", "service_status": "normal"},
+    ]
+
+    ordered = robots.sort_online_robots(robots_list)
+
+    assert [item.get("name") or item["ip"] for item in ordered] == [
+        "ABR2",
+        "ABR10",
+        "APRQC1",
+        "192.168.6.15",
+        "GRAV6",
+        "192.168.6.20",
+    ]
+
+
+def test_dedupe_online_robots_keeps_ethernet_and_drops_wifi() -> None:
+    robots_list = [
+        {
+            "ip": "192.168.6.123",
+            "name": "GRAV4",
+            "serial_number": "FLXA1020230816005",
+            "service_status": "normal",
+            "connection_type": "wifi",
+            "ethernet_ip": "192.168.6.221",
+            "wifi_ip": "192.168.6.123",
+        },
+        {
+            "ip": "192.168.6.221",
+            "name": "GRAV4",
+            "serial_number": "FLXA1020230816005",
+            "service_status": "normal",
+            "connection_type": "ethernet",
+            "ethernet_ip": "192.168.6.221",
+            "wifi_ip": "192.168.6.123",
+        },
+        {
+            "ip": "192.168.6.26",
+            "name": "GRAV6",
+            "serial_number": None,
+            "service_status": "normal",
+            "connection_type": "wifi",
+        },
+        {
+            "ip": "192.168.6.111",
+            "name": "GRAV6",
+            "serial_number": None,
+            "service_status": "normal",
+            "connection_type": "ethernet",
+        },
+        {
+            "ip": "192.168.6.10",
+            "name": None,
+            "serial_number": None,
+            "service_status": "error",
+        },
+    ]
+
+    deduped = robots.prepare_online_robots(robots_list, fetch_missing=False)
+
+    assert [item["ip"] for item in deduped] == [
+        "192.168.6.221",
+        "192.168.6.111",
+        "192.168.6.10",
+    ]
+
+
+def test_dedupe_online_robots_merges_name_when_serial_missing_on_one_side() -> None:
+    robots_list = [
+        {
+            "ip": "192.168.6.123",
+            "name": "GRAV4",
+            "serial_number": None,
+            "service_status": "error",
+            "connection_type": "wifi",
+        },
+        {
+            "ip": "192.168.6.221",
+            "name": "GRAV4",
+            "serial_number": "FLXA1020230816005",
+            "service_status": "normal",
+            "connection_type": "ethernet",
+        },
+        {
+            "ip": "192.168.6.30",
+            "name": "SHARED",
+            "serial_number": "FLXA1020230816001",
+            "service_status": "normal",
+            "connection_type": "ethernet",
+        },
+        {
+            "ip": "192.168.6.31",
+            "name": "SHARED",
+            "serial_number": "FLXA1020230816002",
+            "service_status": "normal",
+            "connection_type": "ethernet",
+        },
+    ]
+
+    deduped = robots.prepare_online_robots(robots_list, fetch_missing=False)
+
+    assert [item["ip"] for item in deduped] == [
+        "192.168.6.221",
+        "192.168.6.30",
+        "192.168.6.31",
+    ]
+
+
+def test_dedupe_online_robots_merges_unnamed_dual_connect_by_interface_ips() -> None:
+    robots_list = [
+        {
+            "ip": "192.168.6.85",
+            "name": None,
+            "serial_number": None,
+            "service_status": "error",
+            "connection_type": "wifi",
+            "ethernet_ip": "192.168.6.68",
+            "wifi_ip": "192.168.6.85",
+        },
+        {
+            "ip": "192.168.6.68",
+            "name": None,
+            "serial_number": None,
+            "service_status": "error",
+            "connection_type": "ethernet",
+            "ethernet_ip": "192.168.6.68",
+            "wifi_ip": "192.168.6.85",
+        },
+    ]
+
+    deduped = robots.prepare_online_robots(robots_list, fetch_missing=False)
+
+    assert [item["ip"] for item in deduped] == ["192.168.6.68"]
+
+
+def test_load_robot_scan_cache_dedupes_dual_connected_robots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    collection = FakeCollection()
+    monkeypatch.setattr(robots, "get_robot_scan_cache_collection", lambda: collection)
+    result = _scan_result()
+    result["total"] = 2
+    result["online_count"] = 2
+    result["online_robots"] = [
+        {
+            "ip": "192.168.6.123",
+            "port": 31950,
+            "online": True,
+            "name": "GRAV4",
+            "serial_number": "FLXA1020230816005",
+            "service_status": "normal",
+            "connection_type": "wifi",
+            "ethernet_ip": "192.168.6.221",
+            "wifi_ip": "192.168.6.123",
+        },
+        {
+            "ip": "192.168.6.221",
+            "port": 31950,
+            "online": True,
+            "name": "GRAV4",
+            "serial_number": "FLXA1020230816005",
+            "service_status": "normal",
+            "connection_type": "ethernet",
+            "ethernet_ip": "192.168.6.221",
+            "wifi_ip": "192.168.6.123",
+        },
+    ]
+    robots.save_robot_scan_cache(
+        result,
+        port=31950,
+        network=None,
+        scan_started_at="2026-07-15T00:00:00+00:00",
+        scan_duration_ms=1200,
+    )
+
+    loaded = robots.load_robot_scan_cache(31950)
+    reloaded = robots.load_robot_scan_cache(31950)
+
+    assert loaded["online_count"] == 1
+    assert loaded["total"] == 1
+    assert loaded["online_robots"][0]["ip"] == "192.168.6.221"
+    assert reloaded["online_count"] == 1
+    assert reloaded["online_robots"][0]["ip"] == "192.168.6.221"
 
 
 def test_triggered_refresh_updates_cache_without_blocking_request(
