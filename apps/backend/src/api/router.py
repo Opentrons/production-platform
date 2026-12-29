@@ -29,6 +29,7 @@ from api.routers import (
     robot_protocols,
     robots,
     supplies,
+    software_management,
     system,
     system_images,
     test_management,
@@ -65,6 +66,7 @@ protected_router.include_router(uploads.router)
 protected_router.include_router(products.router)
 protected_router.include_router(robots.router)
 protected_router.include_router(system_images.router)
+protected_router.include_router(software_management.router)
 protected_router.include_router(robot_logs.router)
 protected_router.include_router(robot_control.router)
 protected_router.include_router(robot_files.router)
