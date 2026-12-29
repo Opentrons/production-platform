@@ -137,8 +137,7 @@
                 <span>{{ t('testManagement.metrics.timeout') }}</span>
                 <el-input-number
                   v-model="caseDraft.timeout_seconds"
-                  :min="1"
-                  :max="7200"
+                  :min="0"
                   :step="30"
                   controls-position="right"
                 />
@@ -702,6 +701,7 @@ const runtimeStepIndex = ref(0)
 const executionLogs = ref<ExecutionLogEntry[]>([])
 const syncedRunEventKeys = ref<Set<string>>(new Set())
 const logPanelRef = ref<HTMLElement | null>(null)
+let lastInputAlertKey = ''
 let flowPreviewTimer: ReturnType<typeof window.setTimeout> | null = null
 let executionPollTimer: number | null = null
 let executionGeneration = 0
@@ -1137,6 +1137,25 @@ function appendExecutionLog(level: ExecutionLogEntry['level'], message: string) 
   })
 }
 
+function playInputAlert() {
+  try {
+    const context = new AudioContext()
+    const oscillator = context.createOscillator()
+    const gain = context.createGain()
+    oscillator.frequency.value = 880
+    gain.gain.setValueAtTime(0.0001, context.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.12, context.currentTime + 0.01)
+    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.24)
+    oscillator.connect(gain)
+    gain.connect(context.destination)
+    oscillator.start()
+    oscillator.stop(context.currentTime + 0.25)
+    window.setTimeout(() => void context.close(), 350)
+  } catch {
+    // Browsers may block audio until the user has interacted with the page.
+  }
+}
+
 function clearExecutionLogs() {
   executionLogs.value = []
   syncedRunEventKeys.value = new Set()
@@ -1268,6 +1287,7 @@ function stopExecutionPolling() {
 }
 
 async function runFlowPreview() {
+  if (!(await confirmRunDevice())) return
   if (mode.value === 'xterm' || !isPreviewMode.value) {
     await runBackendExecution()
     return
@@ -1286,6 +1306,31 @@ async function runFlowPreview() {
   runtimeStepIndex.value = 0
   isFlowPreviewRunning.value = true
   await runNextFlowStep()
+}
+
+async function confirmRunDevice(): Promise<boolean> {
+  if (!selectedDeviceIp.value) {
+    ElMessage.warning(t('testManagement.messages.chooseDevice'))
+    return false
+  }
+
+  const robot = availableRobots.value.find((item) => item.ip === selectedDeviceIp.value)
+  const device = robot?.name ? `${robot.name} · ${robot.ip}` : selectedDeviceIp.value
+  try {
+    await ElMessageBox.confirm(
+      t('testManagement.messages.confirmRunDevice', { device }),
+      t('testManagement.messages.confirmRunTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('common.actions.confirm'),
+        cancelButtonText: t('common.actions.cancel'),
+        distinguishCancelAndClose: true
+      }
+    )
+    return true
+  } catch {
+    return false
+  }
 }
 
 async function runBackendExecution() {
@@ -1429,6 +1474,14 @@ async function pollExecutionRun(runId = activeExecutionRun.value?.id) {
 
 function applyBackendRunState(run: TestExecutionRun) {
   activeExecutionRun.value = run
+  const waitingEvent = [...run.events].reverse().find((event) => event.type === 'waiting_input')
+  if (waitingEvent) {
+    const alertKey = `${waitingEvent.created_at}_${waitingEvent.node_id || ''}_${waitingEvent.message || ''}`
+    if (alertKey !== lastInputAlertKey) {
+      lastInputAlertKey = alertKey
+      playInputAlert()
+    }
+  }
   if (run.mode === 'xterm') {
     if (isTerminalExecutionStatus(run.status)) stopExecutionPolling()
     return
@@ -2004,14 +2057,15 @@ onBeforeUnmount(() => {
 
 .editor-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(260px, 300px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 20px;
   box-sizing: border-box;
   min-width: 0;
   min-height: 0;
   height: 100%;
   padding: 0 20px 20px;
-  overflow: auto;
+  overflow: hidden;
 }
 
 .node-drawer {
@@ -2115,11 +2169,21 @@ onBeforeUnmount(() => {
 }
 
 .case-editor-section {
+  grid-column: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
   padding: 18px 0;
-  border-bottom: 1px solid #dce3eb;
+  padding-right: 20px;
+  border-right: 1px solid #dce3eb;
 }
 
 .flow-section {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(160px, 1fr);
@@ -2164,6 +2228,7 @@ onBeforeUnmount(() => {
 
 .node-canvas {
   position: relative;
+  min-height: 0;
   overflow: auto;
   border: 1px solid #dce3eb;
   background: #eef3f8;

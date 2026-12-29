@@ -56,7 +56,7 @@ class TestExecutionSshError(RuntimeError):
     pass
 
 
-def build_remote_test_command(command: str, working_directory: str, home_directory: str) -> str:
+def build_remote_test_command(command: str, working_directory: str, home_directory: str, path: str) -> str:
     """Run a test command with writable robot configuration paths."""
     normalized_command = (command or "").strip()
     if not normalized_command:
@@ -67,12 +67,33 @@ def build_remote_test_command(command: str, working_directory: str, home_directo
     normalized_home = (home_directory or "").strip()
     if not normalized_home:
         raise ValueError("测试配置目录不能为空")
-    return (
+    normalized_path = (path or "").strip()
+    if not normalized_path:
+        raise ValueError("测试 PATH 不能为空")
+    shell_command = (
         f"mkdir -p {shlex.quote(normalized_home)} && "
         f"cd {shlex.quote(normalized_directory)} && "
-        f"HOME={shlex.quote(normalized_home)} "
+        f"export HOME={shlex.quote(normalized_home)} "
         f"XDG_CONFIG_HOME={shlex.quote(normalized_home + '/.config')} "
+        f"PATH={shlex.quote(normalized_path)}:$PATH && "
         f"exec {normalized_command}"
+    )
+    return f"bash -lc {shlex.quote(shell_command)}"
+
+
+def build_remote_environment(home_directory: str, path: str) -> str:
+    normalized_home = (home_directory or "").strip()
+    if not normalized_home:
+        raise ValueError("测试配置目录不能为空")
+    normalized_path = (path or "").strip()
+    if not normalized_path:
+        raise ValueError("测试 PATH 不能为空")
+    return (
+        f"exec bash -l\n"
+        f"cd {shlex.quote(setting.ROBOT_TEST_WORKING_DIRECTORY)}\n"
+        f"export HOME={shlex.quote(normalized_home)}\n"
+        f"export XDG_CONFIG_HOME={shlex.quote(normalized_home + '/.config')}\n"
+        f"export PATH={shlex.quote(normalized_path)}:$PATH\n"
     )
 
 
@@ -156,6 +177,8 @@ class TestExecutionManager:
                 id=f"run_{uuid4().hex[:12]}" if test_case else f"terminal_{uuid4().hex}",
                 case_id=payload.case_id,
                 case_name=test_case.name if test_case else "SSH",
+                product_name=test_case.product_name if test_case else None,
+                test_type=test_case.test_type if test_case else None,
                 device_terminal=test_case is None,
                 owner_id=owner_id,
                 mode=payload.mode,
@@ -259,7 +282,16 @@ class TestExecutionManager:
             self._complete_run_locked(run_id, run, "stopped", "用户停止测试")
             return run
 
-    def history(self, owner_id: str, *, offset: int = 0, limit: int = 200) -> list[ExecutionSummary]:
+    def history(
+        self,
+        owner_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 200,
+        status: str | None = None,
+        mode: str | None = None,
+        search: str | None = None,
+    ) -> list[ExecutionSummary]:
         with self._lock:
             self._prune_completed_runs_locked()
             records = [
@@ -274,10 +306,30 @@ class TestExecutionManager:
                     exclude_ids=[run.id for run in records],
                     offset=saved_offset,
                     limit=offset - saved_offset + limit,
+                    status=status,
+                    mode=mode,
+                    search=search,
                 ))
                 offset -= saved_offset
             except Exception:
                 logger.exception("Unable to load saved execution history")
+        normalized_search = (search or "").strip().lower()
+        records = [
+            record for record in records
+            if (not status or record.status == status)
+            and (not mode or record.mode == mode)
+            and (
+                not normalized_search
+                or normalized_search in " ".join(
+                    value.lower() for value in (
+                        record.case_name,
+                        record.product_name or "",
+                        record.test_type or "",
+                        record.device_ip or "",
+                    )
+                )
+            )
+        ]
         records.sort(key=lambda item: (item.status in ACTIVE, item.created_at, item.id), reverse=True)
         return records[offset:offset + limit]
 
@@ -314,7 +366,8 @@ class TestExecutionManager:
         client: paramiko.SSHClient | None = None
         channel: paramiko.Channel | None = None
         stop_event = threading.Event()
-        started_at = time.monotonic()
+        terminal_started_at = time.monotonic()
+        last_output_at = time.monotonic()
 
         try:
             client = self._connect_ssh(device_ip, key_only=True) if run.device_terminal else self._connect_ssh(device_ip)
@@ -340,12 +393,14 @@ class TestExecutionManager:
                 self._sessions[run_id] = session
             if run.device_terminal:
                 channel.invoke_shell()
+                channel.sendall(build_remote_environment(setting.ROBOT_TEST_HOME, setting.ROBOT_TEST_PATH).encode())
             else:
                 channel.exec_command(
                     build_remote_test_command(
                         command,
                         setting.ROBOT_TEST_WORKING_DIRECTORY,
                         setting.ROBOT_TEST_HOME,
+                        setting.ROBOT_TEST_PATH,
                     )
                 )
             with self._lock:
@@ -362,14 +417,16 @@ class TestExecutionManager:
                     output_buffer = self._advance_flow_from_output(run_id, run, "")
 
             while not stop_event.is_set():
-                if run.device_terminal and time.monotonic() - self._terminal_contacts.get(run_id, started_at) > self.TERMINAL_DISCONNECT_SECONDS:
+                if run.device_terminal and time.monotonic() - self._terminal_contacts.get(run_id, terminal_started_at) > self.TERMINAL_DISCONNECT_SECONDS:
                     self._fail_run(run_id, "timeout", "终端连接已超时")
                     break
-                if timeout_seconds > 0 and time.monotonic() - started_at > timeout_seconds:
-                    self._fail_run(run_id, "timeout", f"执行超时: {timeout_seconds}s")
-                    break
+                output_buffer, received_output = self._read_available_output(run_id, channel, output_buffer, decoder)
+                if received_output:
+                    last_output_at = time.monotonic()
 
-                output_buffer = self._read_available_output(run_id, channel, output_buffer, decoder)
+                if timeout_seconds > 0 and time.monotonic() - last_output_at > timeout_seconds:
+                    self._fail_run(run_id, "timeout", f"无输出超时: {timeout_seconds}s")
+                    break
 
                 with self._lock:
                     run = self._get_run(run_id)
@@ -454,7 +511,7 @@ class TestExecutionManager:
         output_buffer: str,
         decoder: codecs.IncrementalDecoder,
         final: bool = False,
-    ) -> str:
+    ) -> tuple[str, bool]:
         chunks: list[bytes] = []
         while channel.recv_ready() and (final or len(chunks) < 32):
             chunks.append(channel.recv(4096))
@@ -463,17 +520,17 @@ class TestExecutionManager:
 
         text = decoder.decode(b"".join(chunks), final=final)
         if not text:
-            return output_buffer
+            return output_buffer, False
         with self._lock:
             run = self._get_run(run_id)
             if run.status not in ACTIVE:
-                return output_buffer
+                return output_buffer, False
             run.events.append(TestExecutionEvent(type="ssh_output", message=text[-self.MAX_OUTPUT_CHARS:]))
             self._trim_run_events(run)
             run.updated_at = utc_now()
             if run.mode == "canvas" and run.status == "running":
                 output_buffer = self._advance_flow_from_output(run_id, run, output_buffer + text)
-        return output_buffer
+        return output_buffer, True
 
     def _advance_flow_from_output(self, run_id: str, run: TestExecutionRunResponse, output_buffer: str) -> str:
         plan = self._plans[run_id]

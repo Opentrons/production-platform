@@ -52,16 +52,45 @@ class TestCaseRepository:
         self._history().replace_one({"_id": run.id}, document, upsert=True)
 
     def list_executions(
-        self, owner_id: str, *, exclude_ids: list[str], offset: int, limit: int
+        self,
+        owner_id: str,
+        *,
+        exclude_ids: list[str],
+        offset: int,
+        limit: int,
+        status: str | None = None,
+        mode: str | None = None,
+        search: str | None = None,
     ) -> list[ExecutionSummary]:
         query = {"owner_id": owner_id, "_id": {"$nin": exclude_ids}}
+        if status:
+            query["status"] = status
+        if mode:
+            query["mode"] = mode
+        if search and search.strip():
+            query["$or"] = [
+                {field: {"$regex": search.strip(), "$options": "i"}}
+                for field in ("case_name", "product_name", "test_type", "device_ip")
+            ]
         cursor = (
             self._history().find(query, {"events": 0})
             .sort([("created_at", -1), ("_id", -1)])
             .skip(offset)
             .limit(limit)
         )
-        return [ExecutionSummary(**item) for item in cursor]
+        records: list[ExecutionSummary] = []
+        for item in cursor:
+            item.pop("_id", None)
+            if not item.get("product_name") or not item.get("test_type"):
+                case = self._collection().find_one(
+                    {"id": item.get("case_id")},
+                    {"_id": 0, "product_name": 1, "test_type": 1},
+                )
+                if case:
+                    item.setdefault("product_name", case.get("product_name"))
+                    item.setdefault("test_type", case.get("test_type"))
+            records.append(ExecutionSummary(**item))
+        return records
 
     def get_execution(self, owner_id: str, run_id: str) -> TestExecutionRunResponse | None:
         document = self._history().find_one({"_id": run_id, "owner_id": owner_id})

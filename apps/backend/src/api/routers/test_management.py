@@ -148,8 +148,11 @@ def test_execution_history(
     owner: str = Depends(execution_user),
     offset: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=250),
+    status: str | None = Query(None),
+    mode: str | None = Query(None),
+    search: str | None = Query(None),
 ):
-    return test_execution_manager.history(owner, offset=offset, limit=limit)
+    return test_execution_manager.history(owner, offset=offset, limit=limit, status=status, mode=mode, search=search)
 
 
 @router.post("/robots/{ip}/control/terminal", response_model=TestExecutionRunResponse)

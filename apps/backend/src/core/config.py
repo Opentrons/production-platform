@@ -599,6 +599,10 @@ ROBOT_TEST_HOME = os.getenv(
     "PRODUCTION_PLATFORM_ROBOT_TEST_HOME",
     "/data/production-testing",
 ).strip() or "/data/production-testing"
+ROBOT_TEST_PATH = os.getenv(
+    "PRODUCTION_PLATFORM_ROBOT_TEST_PATH",
+    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+).strip() or "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 ROBOT_SCAN_INTERVAL_SECONDS = int(os.getenv("PRODUCTION_PLATFORM_ROBOT_SCAN_INTERVAL_SECONDS", "180"))
 ROBOT_SCAN_CONNECT_TIMEOUT_SECONDS = float(
     os.getenv("PRODUCTION_PLATFORM_ROBOT_SCAN_CONNECT_TIMEOUT_SECONDS", "0.5")

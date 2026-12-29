@@ -70,7 +70,7 @@ class TestCaseBase(BaseModel):
     test_type: str
     command: str
     description: str | None = None
-    timeout_seconds: int = 300
+    timeout_seconds: int = Field(default=300, ge=0)
     status: TestCaseStatus = "draft"
     nodes: list[TestCaseNode] = Field(default_factory=list)
     edges: list[TestCaseEdge] = Field(default_factory=list)
@@ -90,7 +90,7 @@ class TestCaseUpdate(BaseModel):
     test_type: str | None = None
     command: str | None = None
     description: str | None = None
-    timeout_seconds: int | None = None
+    timeout_seconds: int | None = Field(default=None, ge=0)
     status: TestCaseStatus | None = None
     nodes: list[TestCaseNode] | None = None
     edges: list[TestCaseEdge] | None = None
@@ -228,6 +228,8 @@ class ExecutionSummary(BaseModel):
     id: str
     case_id: str
     case_name: str
+    product_name: str | None = None
+    test_type: str | None = None
     command: str
     mode: ExecutionMode = "canvas"
     status: TestExecutionStatus
