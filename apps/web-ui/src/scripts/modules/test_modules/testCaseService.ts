@@ -163,11 +163,18 @@ export interface TestExecutionEvent {
 
 export type ExecutionMode = 'xterm' | 'canvas'
 
+export interface HistoryCategory {
+  product_name: string
+  test_type: string
+}
+
 export interface ExecutionSummary {
   id: string
   mode: ExecutionMode
   case_id: string
   case_name: string
+  product_name?: string | null
+  test_type?: string | null
   command: string
   status: TestExecutionStatus
   device_ip?: string | null
@@ -190,8 +197,14 @@ export interface TestExecutionRun extends ExecutionSummary {
 export const testCaseService = {
   getTree: () => api.get<TestCaseTreeResponse>('/test-cases/tree'),
   createProduct: (payload: TestProductCreatePayload) => api.post<TestProduct>('/test-products', payload),
+  renameProduct: (payload: TestProductCreatePayload) => api.put<void>('/test-products', payload),
+  deleteProduct: (productId: string) => api.delete<void>('/test-products', { params: { product_id: productId } }),
+  renameType: (productId: string, oldName: string, payload: TestTypeCreatePayload) =>
+    api.put<void>(`/test-products/${encodeURIComponent(productId)}/types`, payload, { params: { test_type: oldName } }),
+  deleteType: (productId: string, testType: string) =>
+    api.delete<void>(`/test-products/${encodeURIComponent(productId)}/types`, { params: { test_type: testType } }),
   createType: (productId: string, payload: TestTypeCreatePayload) =>
-    api.post<TestType>(`/test-products/${productId}/types`, payload),
+    api.post<TestType>(`/test-products/${encodeURIComponent(productId)}/types`, payload),
   listCases: (params?: { productId?: string; testType?: string; includeArchived?: boolean }) =>
     api.get<TestCaseListResponse>('/test-cases', {
       params: {
@@ -206,8 +219,9 @@ export const testCaseService = {
     api.put<TestCase>(`/test-cases/${caseId}`, payload),
   archiveCase: (caseId: string) => api.delete<TestCase>(`/test-cases/${caseId}`),
   getExecutionStatus: () => api.get<ExecutionStatusResponse>('/test-execution/status'),
-  listExecutions: (offset: number, limit: number) =>
-    api.get<ExecutionSummary[]>('/test-execution/runs', { params: { offset, limit } }),
+  getHistoryFilters: () => api.get<HistoryCategory[]>('/test-execution/history-filters'),
+  listExecutions: (offset: number, limit: number, filters?: Partial<HistoryCategory> & { status?: TestExecutionStatus; mode?: ExecutionMode }) =>
+    api.get<ExecutionSummary[]>('/test-execution/runs', { params: { offset, limit, ...filters } }),
   openDeviceTerminal: (ip: string, payload: { cols: number; rows: number; scan_port: number }) =>
     api.post<TestExecutionRun>(`/robots/${encodeURIComponent(ip)}/control/terminal`, payload),
   startExecution: (payload: { case_id: string; device_ip?: string | null; mode: ExecutionMode; cols?: number; rows?: number }) =>

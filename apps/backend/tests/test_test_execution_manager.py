@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import codecs
+import shlex
 from datetime import timedelta
 from threading import Event
 from types import SimpleNamespace
@@ -12,7 +13,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routers import test_management as routes
-from modules.test_management.domain.execution.manager import TestExecutionManager as ExecutionManager, build_remote_test_command
+from modules.test_management.domain.execution.manager import (
+    TestExecutionManager as ExecutionManager,
+    build_remote_environment,
+    build_remote_test_command,
+)
 from modules.test_management.domain.models.domain import (
     TestCase as DomainTestCase,
     TestCaseEdge as DomainTestCaseEdge,
@@ -28,21 +33,56 @@ def test_build_remote_test_command_sets_robot_working_directory() -> None:
         build_remote_test_command(
             "python3 -m hardware_testing.scripts.jaw_lifetime",
             "/opt/opentrons-robot-server",
+            "/data/production-testing",
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         )
-        == "cd /opt/opentrons-robot-server && exec python3 -m hardware_testing.scripts.jaw_lifetime"
+        == (
+            "bash -lc 'mkdir -p /data/production-testing && cd /opt/opentrons-robot-server && export HOME=/data/production-testing XDG_CONFIG_HOME=/data/production-testing/.config PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH && exec python3 -m hardware_testing.scripts.jaw_lifetime'"
+        )
     )
 
 
-def test_build_remote_test_command_quotes_working_directory() -> None:
-    assert build_remote_test_command("echo 'hello world'", "/tmp/hardware testing") == (
-        "cd '/tmp/hardware testing' && exec echo 'hello world'"
+def test_build_remote_test_command_quotes_paths() -> None:
+    expected_shell = (
+        "mkdir -p '/data/test home' && "
+        "cd '/tmp/hardware testing' && "
+        "export HOME='/data/test home' "
+        "XDG_CONFIG_HOME='/data/test home/.config' "
+        "PATH='/usr/bin:/opt/test tools/bin':$PATH && "
+        "exec echo 'hello world'"
+    )
+    assert build_remote_test_command(
+        "echo 'hello world'",
+        "/tmp/hardware testing",
+        "/data/test home",
+        "/usr/bin:/opt/test tools/bin",
+    ) == f"bash -lc {shlex.quote(expected_shell)}"
+
+
+def test_build_remote_environment_sets_interactive_terminal_environment() -> None:
+    assert build_remote_environment("/data/test home", "/usr/bin:/bin") == (
+        "exec bash -l\n"
+        "cd /opt/opentrons-robot-server\n"
+        "export HOME='/data/test home'\n"
+        "export XDG_CONFIG_HOME='/data/test home/.config'\n"
+        "export PATH=/usr/bin:/bin:$PATH\n"
     )
 
 
-@pytest.mark.parametrize("command, working_directory", [("", "/tmp"), ("echo ok", "")])
-def test_build_remote_test_command_rejects_missing_values(command: str, working_directory: str) -> None:
+@pytest.mark.parametrize(
+    "command, working_directory, home_directory, path",
+    [
+        ("", "/tmp", "/data/test", "/bin"),
+        ("echo ok", "", "/data/test", "/bin"),
+        ("echo ok", "/tmp", "", "/bin"),
+        ("echo ok", "/tmp", "/data/test", ""),
+    ],
+)
+def test_build_remote_test_command_rejects_missing_values(
+    command: str, working_directory: str, home_directory: str, path: str
+) -> None:
     with pytest.raises(ValueError):
-        build_remote_test_command(command, working_directory)
+        build_remote_test_command(command, working_directory, home_directory, path)
 
 
 def _make_flow_run() -> tuple[ExecutionManager, ExecutionRunResponse, str, str, str]:
@@ -121,6 +161,26 @@ def test_terminal_cursor_preserves_split_utf8_and_control_sequences() -> None:
     assert manager.get_run(run.id, after=3).events == []
 
 
+def test_read_output_reports_activity_for_idle_timeout() -> None:
+    manager, run, *_ = _make_flow_run()
+    run.mode = "xterm"
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    channel = Mock()
+    channel.recv_ready.side_effect = [True, False]
+    channel.recv.return_value = b"still running\n"
+    channel.recv_stderr_ready.return_value = False
+
+    output_buffer, received_output = manager._read_available_output(run.id, channel, "", decoder)
+
+    assert output_buffer == ""
+    assert received_output is True
+
+    channel.recv_ready.side_effect = None
+    channel.recv_ready.return_value = False
+    output_buffer, received_output = manager._read_available_output(run.id, channel, output_buffer, decoder)
+    assert received_output is False
+
+
 def test_history_pages_merge_live_and_saved_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     repo = CaseRepository()
     db = mongomock.MongoClient().test_history
@@ -142,6 +202,47 @@ def test_history_pages_merge_live_and_saved_cases(monkeypatch: pytest.MonkeyPatc
         for item in manager.history("", offset=offset, limit=50)
     ]
     assert ids == [live.id] + [f"saved-{index}" for index in reversed(range(205))]
+
+
+def test_history_filters_include_live_and_legacy_cases_before_pagination(monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = CaseRepository()
+    db = mongomock.MongoClient().test_history
+    monkeypatch.setattr(repo, "_database", lambda: db)
+    manager = ExecutionManager(repo)
+    monkeypatch.setattr(routes, "test_execution_manager", manager)
+    _, live, *_ = _make_flow_run()
+    live.product_name = "Flex"
+    live.test_type = "QC"
+    manager._runs[live.id] = live
+    repo._collection().insert_one({"id": live.case_id, "product_name": "Flex", "test_type": "Calibration"})
+    saved = live.model_copy(update={"id": "saved", "status": "passed", "product_name": "Flex Plus"})
+    repo.save_execution(saved)
+    repo.save_execution(saved.model_copy(update={"id": "private", "owner_id": "other", "product_name": "Hidden"}))
+    for index in range(3):
+        repo.save_execution(saved.model_copy(update={
+            "id": f"old-{index}", "product_name": None, "test_type": None,
+            "created_at": live.created_at - timedelta(seconds=index),
+        }))
+    db.test_execution_history.update_one({"_id": "old-0"}, {"$unset": {"product_name": "", "test_type": ""}})
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.execution_user] = lambda: ""
+    with TestClient(app) as browser:
+        assert browser.get("/test-execution/history-filters").json() == [
+            {"product_name": "Flex", "test_type": "Calibration"},
+            {"product_name": "Flex", "test_type": "QC"},
+            {"product_name": "Flex Plus", "test_type": "QC"},
+        ]
+        endpoint = "/test-execution/runs"
+        assert [item["id"] for item in browser.get(endpoint, params={"test_type": "QC"}).json()] == [live.id, "saved"]
+        assert [item["id"] for item in browser.get(endpoint, params={"product_name": "Flex"}).json()] == [
+            live.id, "old-0", "old-1", "old-2",
+        ]
+        params = {"product_name": "Flex", "test_type": "Calibration", "status": "passed", "limit": 1}
+        for index in range(3):
+            page = browser.get(endpoint, params={**params, "offset": index}).json()
+            assert [item["id"] for item in page] == [f"old-{index}"]
+            assert page[0]["test_type"] == "Calibration"
 
 
 def test_device_terminal_is_online_only_private_and_not_saved(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -193,7 +294,7 @@ def test_device_terminal_is_online_only_private_and_not_saved(monkeypatch: pytes
             assert browser.get("/test-execution/runs").json() == []
             assert browser.post(url, json=size).status_code == 409
             assert browser.post(path + "/terminal", json={"data": "date\r"}).status_code == 204
-            channel.sendall.assert_called_once_with(b"date\r")
+            channel.sendall.assert_any_call(b"date\r")
             user.id = "other"
             assert browser.post(path + "/terminal", json={"data": "x"}).status_code == 404
             user.id = "owner"

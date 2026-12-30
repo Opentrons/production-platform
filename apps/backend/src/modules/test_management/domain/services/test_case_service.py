@@ -121,12 +121,34 @@ class TestCaseService:
             raise TestCaseValidationError("产品 ID 不能为空")
         if not payload.product_name.strip():
             raise TestCaseValidationError("产品名称不能为空")
+        if self.repository.get_product(payload.product_id):
+            raise TestCaseValidationError("产品 ID 已存在")
         return self.repository.create_product(payload)
 
     def create_type(self, product_id: str, payload: TestTypeCreate) -> TestType | None:
         if not payload.test_type.strip():
             raise TestCaseValidationError("测试类型不能为空")
         return self.repository.create_type(product_id, payload)
+
+    def rename_product(self, payload: TestProductCreate) -> bool:
+        name = payload.product_name.strip()
+        if not name:
+            raise TestCaseValidationError("产品名称不能为空")
+        return self.repository.rename_product(payload.product_id, name)
+
+    def rename_type(self, product_id: str, old: str, payload: TestTypeCreate) -> bool:
+        name = payload.test_type.strip()
+        if not name:
+            raise TestCaseValidationError("测试类型不能为空")
+        if old == name:
+            return any(t.test_type == old for t in self.repository.list_types(product_id))
+        return self.repository.rename_type(product_id, old, name)
+
+    def delete_product(self, product_id: str) -> bool:
+        return self.repository.delete_empty_product(product_id)
+
+    def delete_type(self, product_id: str, test_type: str) -> bool:
+        return self.repository.delete_empty_type(product_id, test_type)
 
     def get_case(self, case_id: str) -> TestCase | None:
         return self.repository.get_case(case_id)

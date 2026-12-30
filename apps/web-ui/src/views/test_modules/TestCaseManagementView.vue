@@ -8,6 +8,12 @@
         @create-product="openProductDialog"
         @create-type="openTypeDialog"
         @create-case="openCaseDialog"
+        @edit-product="openProductDialog"
+        @delete-product="deleteProduct"
+        @edit-type="openTypeDialog"
+        @delete-type="deleteType"
+        @edit-case="editTreeCase"
+        @delete-case="archiveCase"
         @select-case="selectCase"
       />
     </section>
@@ -56,8 +62,8 @@
 
       <header v-if="selectedCase" class="editor-head">
         <div>
-          <h1>{{ selectedCase.name }}</h1>
-          <span class="case-subtitle">{{ selectedCase.product_name }} · {{ selectedCase.test_type }} · Rev {{ selectedCase.revision }}</span>
+          <h1 :title="selectedCase.name">{{ selectedCase.name }}</h1>
+          <span class="case-subtitle" :title="caseSubtitle">{{ caseSubtitle }}</span>
         </div>
         <div class="head-metrics">
           <div>
@@ -78,7 +84,6 @@
           </div>
         </div>
         <div class="head-actions">
-          <el-button :icon="Clock" @click="historyVisible = true">{{ t('testManagement.history') }}</el-button>
           <el-tooltip :content="t('testManagement.save')" placement="bottom">
             <el-button
               :icon="Check"
@@ -94,7 +99,7 @@
               :icon="Delete"
               circle
               :loading="archiving"
-              @click="archiveCase"
+              @click="archiveCase(selectedCase)"
             />
           </el-tooltip>
           <el-tooltip :content="t('testManagement.refresh')" placement="bottom">
@@ -107,64 +112,24 @@
         <div class="editor-main">
           <section class="case-editor-section">
             <div class="section-title">
-              <button
-                class="section-toggle"
-                type="button"
-                :title="t(isCaseInfoCollapsed ? 'testManagement.expandInfo' : 'testManagement.collapseInfo')"
-                aria-controls="case-info-fields"
-                :aria-expanded="!isCaseInfoCollapsed"
-                @click="isCaseInfoCollapsed = !isCaseInfoCollapsed"
-              >
-                <el-icon class="expand-icon" aria-hidden="true"><ArrowRight /></el-icon>
-                <span>{{ t('testManagement.caseInfo') }}</span>
-              </button>
-              <small v-if="hasCaseChanges">{{ t('testManagement.unsaved') }}</small>
-            </div>
-            <div v-show="!isCaseInfoCollapsed" id="case-info-fields" class="editor-grid">
-              <label class="edit-field is-wide">
-                <span>{{ t('testManagement.caseName') }}</span>
-                <el-input v-model="caseDraft.name" :placeholder="t('testManagement.caseNamePlaceholder')" />
-              </label>
-              <label class="edit-field">
-                <span>{{ t('testManagement.status') }}</span>
-                <el-select v-model="caseDraft.status">
-                  <el-option :label="t('testManagement.statuses.draft')" value="draft" />
-                  <el-option :label="t('testManagement.statuses.active')" value="active" />
-                  <el-option :label="t('testManagement.statuses.archived')" value="archived" />
-                </el-select>
-              </label>
-              <label class="edit-field">
-                <span>{{ t('testManagement.metrics.timeout') }}</span>
-                <el-input-number
-                  v-model="caseDraft.timeout_seconds"
-                  :min="1"
-                  :max="7200"
-                  :step="30"
-                  controls-position="right"
-                />
-              </label>
-              <label class="edit-field is-full">
-                <span>{{ t('testManagement.runCommand') }}</span>
-                <el-input v-model="caseDraft.command" placeholder="python -m s.ssssss.fsss" />
-              </label>
-              <label class="edit-field is-full">
-                <span>{{ t('testManagement.description') }}</span>
-                <el-input
-                  v-model="caseDraft.description"
-                  type="textarea"
-                  :autosize="{ minRows: 4, maxRows: 8 }"
-                  :placeholder="t('testManagement.descriptionPlaceholder')"
-                />
-              </label>
-            </div>
-          </section>
-
-          <section class="flow-section">
-            <div class="section-title">
-              <el-radio-group v-model="mode" size="small" :disabled="canStopExecution || starting" @change="resetFlowPreview">
-                <el-radio-button value="xterm">Xterm</el-radio-button>
-                <el-radio-button value="canvas">{{ t('testManagement.canvas') }}</el-radio-button>
-              </el-radio-group>
+              <div class="case-controls">
+                <button
+                  class="section-toggle"
+                  type="button"
+                  :title="t(isCaseInfoCollapsed ? 'testManagement.expandInfo' : 'testManagement.collapseInfo')"
+                  aria-controls="case-info-fields"
+                  :aria-expanded="!isCaseInfoCollapsed"
+                  @click="isCaseInfoCollapsed = !isCaseInfoCollapsed"
+                >
+                  <el-icon class="expand-icon" aria-hidden="true"><ArrowRight /></el-icon>
+                  <span>{{ t('testManagement.caseInfo') }}</span>
+                </button>
+                <small v-if="hasCaseChanges">{{ t('testManagement.unsaved') }}</small>
+                <el-radio-group v-model="mode" size="small" :disabled="canStopExecution || starting" @change="resetFlowPreview">
+                  <el-radio-button value="xterm">Xterm</el-radio-button>
+                  <el-radio-button value="canvas">{{ t('testManagement.canvas') }}</el-radio-button>
+                </el-radio-group>
+              </div>
               <div class="flow-actions">
                 <el-select
                   v-model="selectedDeviceIp"
@@ -224,6 +189,45 @@
                 </el-button>
               </div>
             </div>
+            <div v-show="!isCaseInfoCollapsed" id="case-info-fields" class="editor-grid">
+              <label class="edit-field is-wide">
+                <span>{{ t('testManagement.caseName') }}</span>
+                <el-input v-model="caseDraft.name" :placeholder="t('testManagement.caseNamePlaceholder')" />
+              </label>
+              <label class="edit-field">
+                <span>{{ t('testManagement.status') }}</span>
+                <el-select v-model="caseDraft.status">
+                  <el-option :label="t('testManagement.statuses.draft')" value="draft" />
+                  <el-option :label="t('testManagement.statuses.active')" value="active" />
+                  <el-option :label="t('testManagement.statuses.archived')" value="archived" />
+                </el-select>
+              </label>
+              <label class="edit-field">
+                <span>{{ t('testManagement.metrics.timeout') }}</span>
+                <el-input-number
+                  v-model="caseDraft.timeout_seconds"
+                  :min="0"
+                  :step="30"
+                  controls-position="right"
+                />
+              </label>
+              <label class="edit-field is-full">
+                <span>{{ t('testManagement.runCommand') }}</span>
+                <el-input v-model="caseDraft.command" placeholder="python -m s.ssssss.fsss" />
+              </label>
+              <label class="edit-field is-full">
+                <span>{{ t('testManagement.description') }}</span>
+                <el-input
+                  v-model="caseDraft.description"
+                  type="textarea"
+                  :autosize="{ minRows: 4, maxRows: 8 }"
+                  :placeholder="t('testManagement.descriptionPlaceholder')"
+                />
+              </label>
+            </div>
+          </section>
+
+          <section class="flow-section">
             <TestRunTerminal
               v-if="mode === 'xterm'"
               :key="activeExecutionRun?.id || selectedCase.id"
@@ -502,7 +506,11 @@
 
       <section v-else class="empty-editor">
         <el-empty :description="t('testManagement.selectCase')">
-          <el-button :icon="Clock" @click="historyVisible = true">{{ t('testManagement.history') }}</el-button>
+          <el-tooltip :content="t('testManagement.history')" placement="bottom">
+            <button class="history-icon" type="button" :aria-label="t('testManagement.history')" @click="historyVisible = true">
+              <History :size="18" aria-hidden="true" />
+            </button>
+          </el-tooltip>
         </el-empty>
       </section>
     </main>
@@ -523,11 +531,11 @@
       <span>{{ t('testManagement.footer.queued', { count: executionStatus?.queued_tests ?? 0 }) }}</span>
     </footer>
 
-    <el-dialog v-model="productDialogVisible" :title="t('testManagement.dialogs.createProduct')" width="460px">
+    <el-dialog v-model="productDialogVisible" :title="t(editingProduct ? 'testTree.editProduct' : 'testManagement.dialogs.createProduct')" width="460px">
       <div class="dialog-form">
         <label>
           <span>{{ t('testManagement.dialogs.productId') }}</span>
-          <el-input v-model="productForm.product_id" :placeholder="t('testManagement.dialogs.productIdPlaceholder')" />
+          <el-input v-model="productForm.product_id" :disabled="editingProduct" :placeholder="t('testManagement.dialogs.productIdPlaceholder')" />
         </label>
         <label>
           <span>{{ t('testManagement.dialogs.productName') }}</span>
@@ -536,11 +544,11 @@
       </div>
       <template #footer>
         <el-button @click="productDialogVisible = false">{{ t('common.actions.cancel') }}</el-button>
-        <el-button type="primary" :loading="submitting" @click="createProduct">{{ t('testManagement.dialogs.create') }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitProduct">{{ t(editingProduct ? 'common.actions.save' : 'testManagement.dialogs.create') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="typeDialogVisible" :title="t('testManagement.dialogs.createType')" width="460px">
+    <el-dialog v-model="typeDialogVisible" :title="t(editingType ? 'testTree.editType' : 'testManagement.dialogs.createType')" width="460px">
       <div class="dialog-form">
         <label>
           <span>{{ t('testManagement.dialogs.parentProduct') }}</span>
@@ -553,11 +561,11 @@
       </div>
       <template #footer>
         <el-button @click="typeDialogVisible = false">{{ t('common.actions.cancel') }}</el-button>
-        <el-button type="primary" :loading="submitting" @click="createType">{{ t('testManagement.dialogs.create') }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitType">{{ t(editingType ? 'common.actions.save' : 'testManagement.dialogs.create') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="caseDialogVisible" :title="t('testManagement.dialogs.createCase')" width="520px">
+    <el-dialog v-model="caseDialogVisible" :title="t(editingCaseId ? 'testTree.editCase' : 'testManagement.dialogs.createCase')" width="520px">
       <div class="dialog-form">
         <label>
           <span>{{ t('testManagement.dialogs.parentProduct') }}</span>
@@ -578,7 +586,7 @@
       </div>
       <template #footer>
         <el-button @click="caseDialogVisible = false">{{ t('common.actions.cancel') }}</el-button>
-        <el-button type="primary" :loading="submitting" @click="createCase">{{ t('testManagement.dialogs.create') }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitCase">{{ t(editingCaseId ? 'common.actions.save' : 'testManagement.dialogs.create') }}</el-button>
       </template>
     </el-dialog>
 
@@ -624,7 +632,8 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppLocale } from '@/i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowRight, Check, Clock, Close, Delete, Document, EditPen, Plus, Refresh, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowRight, Check, Close, Delete, Document, EditPen, Plus, Refresh, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
+import { History } from '@lucide/vue'
 import { type RobotInfo } from '@/scripts/api'
 import TestCaseTree from '@/views/test_modules/components/TestCaseTree.vue'
 import TestRunTerminal from './components/TestRunTerminal.vue'
@@ -641,6 +650,8 @@ import {
   type TestCaseStatus,
   type TestExecutionRun,
   type TestInputKind,
+  type TestCaseTreeCase,
+  type TestCaseTreeGroup,
   type TestCaseTreeProduct,
   type TestCaseTreeResponse
 } from '@/scripts/modules/test_modules/testCaseService'
@@ -702,6 +713,7 @@ const runtimeStepIndex = ref(0)
 const executionLogs = ref<ExecutionLogEntry[]>([])
 const syncedRunEventKeys = ref<Set<string>>(new Set())
 const logPanelRef = ref<HTMLElement | null>(null)
+let lastInputAlertKey = ''
 let flowPreviewTimer: ReturnType<typeof window.setTimeout> | null = null
 let executionPollTimer: number | null = null
 let executionGeneration = 0
@@ -728,6 +740,11 @@ const initialDeviceIp = computed(() => {
   return typeof ip === 'string' ? ip : ''
 })
 
+const caseSubtitle = computed(() => {
+  const item = selectedCase.value
+  return item ? `${item.product_name} · ${item.test_type} · Rev ${item.revision}` : ''
+})
+
 const initialCaseId = computed(() => {
   const caseId = route.query.case_id
   return typeof caseId === 'string' ? caseId : ''
@@ -747,6 +764,9 @@ const caseDraft = reactive({
   edges: [] as TestCaseEdge[]
 })
 
+const editingProduct = ref(false)
+const editingType = ref('')
+const editingCaseId = ref('')
 const productForm = reactive({
   product_id: '',
   product_name: ''
@@ -937,93 +957,171 @@ function syncCaseDraft(testCase: TestCase) {
   resetFlowPreview()
 }
 
-function openProductDialog() {
-  productForm.product_id = ''
-  productForm.product_name = ''
+function openProductDialog(product?: TestCaseTreeProduct) {
+  editingProduct.value = !!product
+  productForm.product_id = product?.product_id ?? ''
+  productForm.product_name = product?.product_name ?? ''
   productDialogVisible.value = true
 }
 
-function openTypeDialog(product: TestCaseTreeProduct) {
+function openTypeDialog(product: TestCaseTreeProduct, testType = '') {
   activeProduct.value = product
-  typeForm.test_type = ''
+  editingType.value = testType
+  typeForm.test_type = testType
   typeDialogVisible.value = true
 }
 
-function openCaseDialog(product: TestCaseTreeProduct, testType: string) {
+function openCaseDialog(product: TestCaseTreeProduct, testType: string, item?: TestCase) {
   activeProduct.value = product
-  caseForm.name = ''
+  editingCaseId.value = item?.id ?? ''
+  caseForm.name = item?.name ?? ''
   caseForm.test_type = testType
-  caseForm.command = ''
+  caseForm.command = item?.command ?? ''
   caseDialogVisible.value = true
 }
 
-async function createProduct() {
-  if (!productForm.product_id || !productForm.product_name) {
-    ElMessage.warning(t('testManagement.messages.fillProduct'))
-    return
+function caseIsBusy(id: string) {
+  if (selectedCase.value?.id !== id) return false
+  if (canStopExecution.value || starting.value) {
+    ElMessage.warning(t('testTree.running'))
+    return true
   }
+  if (hasCaseChanges.value) {
+    ElMessage.warning(t('testTree.saveFirst'))
+    return true
+  }
+  return false
+}
 
+async function editTreeCase(product: TestCaseTreeProduct, item: TestCaseTreeCase) {
+  if (caseIsBusy(item.id)) return
+  try {
+    const { data } = await testCaseService.getCase(item.id)
+    openCaseDialog(product, item.test_type, data)
+  } catch (error) {
+    ElMessage.error(normalizeTestManagementError(error))
+  }
+}
+
+async function refreshTree() {
+  tree.value = (await testCaseService.getTree()).data
+}
+
+async function submitProduct() {
+  const product_id = productForm.product_id.trim()
+  const product_name = productForm.product_name.trim()
+  if (!product_id || !product_name) return ElMessage.warning(t('testManagement.messages.fillProduct'))
   submitting.value = true
   try {
-    await testCaseService.createProduct({ ...productForm })
+    const save = editingProduct.value ? testCaseService.renameProduct : testCaseService.createProduct
+    await save({ product_id, product_name })
     productDialogVisible.value = false
-    await loadAll()
-    ElMessage.success(t('testManagement.messages.productCreated'))
+    if (selectedCase.value?.product_id === product_id) {
+      selectedCase.value = (await testCaseService.getCase(selectedCase.value.id)).data
+    }
+    await refreshTree()
+    ElMessage.success(t(editingProduct.value ? 'testTree.saved' : 'testManagement.messages.productCreated'))
   } catch (error) {
-    console.error(error)
-    ElMessage.error(t('testManagement.messages.productCreateFailed'))
+    ElMessage.error(normalizeTestManagementError(error))
   } finally {
     submitting.value = false
   }
 }
 
-async function createType() {
-  if (!activeProduct.value || !typeForm.test_type) {
-    ElMessage.warning(t('testManagement.messages.fillType'))
-    return
+async function submitType() {
+  const product = activeProduct.value
+  const test_type = typeForm.test_type.trim()
+  if (!product || !test_type) return ElMessage.warning(t('testManagement.messages.fillType'))
+  const old = editingType.value
+  if (test_type !== old && product.groups.some(group => group.test_type === test_type)) {
+    return ElMessage.warning(t('testTree.conflict'))
   }
-
   submitting.value = true
   try {
-    await testCaseService.createType(activeProduct.value.product_id, { ...typeForm })
+    if (old) {
+      await testCaseService.renameType(product.product_id, old, { test_type })
+    } else {
+      await testCaseService.createType(product.product_id, { test_type })
+    }
     typeDialogVisible.value = false
-    await loadAll()
-    ElMessage.success(t('testManagement.messages.typeCreated'))
-  } catch (error) {
-    console.error(error)
-    ElMessage.error(t('testManagement.messages.typeCreateFailed'))
+    if (selectedCase.value?.product_id === product.product_id && selectedCase.value.test_type === old) {
+      selectedCase.value = (await testCaseService.getCase(selectedCase.value.id)).data
+    }
+    await refreshTree()
+    ElMessage.success(t(old ? 'testTree.saved' : 'testManagement.messages.typeCreated'))
+  } catch (error: any) {
+    ElMessage.error(error?.response?.status === 409 ? t('testTree.conflict') : normalizeTestManagementError(error))
   } finally {
     submitting.value = false
   }
 }
 
-async function createCase() {
-  if (!activeProduct.value || !caseForm.name || !caseForm.test_type || !caseForm.command) {
+async function submitCase() {
+  const product = activeProduct.value
+  const id = editingCaseId.value
+  const name = caseForm.name.trim()
+  const command = caseForm.command.trim()
+  if (!product || !name || !caseForm.test_type || !command) {
     ElMessage.warning(t('testManagement.messages.fillCase'))
     return
   }
-
+  if (id && caseIsBusy(id)) return
   submitting.value = true
   try {
-    const response = await testCaseService.createCase({
-      name: caseForm.name,
-      product_id: activeProduct.value.product_id,
-      product_name: activeProduct.value.product_name,
-      test_type: caseForm.test_type,
-      command: caseForm.command,
-      timeout_seconds: 300,
-      status: 'draft'
-    })
-    selectedCase.value = response.data
-    syncCaseDraft(response.data)
+    const { data } = id
+      ? await testCaseService.updateCase(id, { name, command })
+      : await testCaseService.createCase({
+          name, command, product_id: product.product_id, product_name: product.product_name,
+          test_type: caseForm.test_type, timeout_seconds: 300, status: 'draft'
+        })
+    if (selectedCase.value?.id === data.id || (!id && !hasCaseChanges.value && !canStopExecution.value)) {
+      selectedCase.value = data
+      syncCaseDraft(data)
+    }
     caseDialogVisible.value = false
-    await loadAll()
-    ElMessage.success(t('testManagement.messages.caseCreated'))
+    await refreshTree()
+    ElMessage.success(t(id ? 'testTree.saved' : 'testManagement.messages.caseCreated'))
   } catch (error) {
-    console.error(error)
-    ElMessage.error(t('testManagement.messages.caseCreateFailed'))
+    ElMessage.error(normalizeTestManagementError(error))
   } finally {
     submitting.value = false
+  }
+}
+
+async function confirmRemoval(name: string, archive = false) {
+  try {
+    await ElMessageBox.confirm(
+      t(archive ? 'testTree.archiveConfirm' : 'testTree.removeConfirm', { name }),
+      t('common.actions.delete'),
+      { confirmButtonText: t('common.actions.delete'), cancelButtonText: t('common.actions.cancel'), type: 'warning' }
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function deleteProduct(product: TestCaseTreeProduct) {
+  if (product.groups.length) return ElMessage.warning(t('testTree.nonEmptyProduct'))
+  if (await confirmRemoval(product.product_name)) {
+    await removeFromTree(() => testCaseService.deleteProduct(product.product_id))
+  }
+}
+
+async function deleteType(product: TestCaseTreeProduct, group: TestCaseTreeGroup) {
+  if (group.total) return ElMessage.warning(t('testTree.nonEmptyType'))
+  if (await confirmRemoval(group.test_type)) {
+    await removeFromTree(() => testCaseService.deleteType(product.product_id, group.test_type))
+  }
+}
+
+async function removeFromTree(remove: () => Promise<unknown>) {
+  try {
+    await remove()
+    await refreshTree()
+    ElMessage.success(t('testTree.removed'))
+  } catch (error: any) {
+    ElMessage.error(error?.response?.status === 409 ? t('testTree.conflict') : normalizeTestManagementError(error))
   }
 }
 
@@ -1057,33 +1155,17 @@ async function saveCase() {
   }
 }
 
-async function archiveCase() {
-  if (!selectedCase.value) return
-
-  try {
-    await ElMessageBox.confirm(
-      t('testManagement.messages.archiveConfirm', { name: selectedCase.value.name }),
-      t('testManagement.messages.archiveTitle'),
-      {
-        confirmButtonText: t('testManagement.archive'),
-        cancelButtonText: t('common.actions.cancel'),
-        type: 'warning'
-      }
-    )
-  } catch {
-    return
-  }
-
+async function archiveCase(item: Pick<TestCase, 'id' | 'name'>) {
+  if (archiving.value || caseIsBusy(item.id) || !await confirmRemoval(item.name, true)) return
   archiving.value = true
   try {
-    await testCaseService.archiveCase(selectedCase.value.id)
-    selectedCase.value = null
-    resetCaseDraft()
-    await loadAll()
-    ElMessage.success(t('testManagement.messages.caseArchived'))
-  } catch (error) {
-    console.error(error)
-    ElMessage.error(t('testManagement.messages.caseArchiveFailed'))
+    await removeFromTree(async () => {
+      await testCaseService.archiveCase(item.id)
+      if (selectedCase.value?.id === item.id) {
+        selectedCase.value = null
+        resetCaseDraft()
+      }
+    })
   } finally {
     archiving.value = false
   }
@@ -1135,6 +1217,25 @@ function appendExecutionLog(level: ExecutionLogEntry['level'], message: string) 
       logPanelRef.value.scrollTop = logPanelRef.value.scrollHeight
     }
   })
+}
+
+function playInputAlert() {
+  try {
+    const context = new AudioContext()
+    const oscillator = context.createOscillator()
+    const gain = context.createGain()
+    oscillator.frequency.value = 880
+    gain.gain.setValueAtTime(0.0001, context.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.12, context.currentTime + 0.01)
+    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.24)
+    oscillator.connect(gain)
+    gain.connect(context.destination)
+    oscillator.start()
+    oscillator.stop(context.currentTime + 0.25)
+    window.setTimeout(() => void context.close(), 350)
+  } catch {
+    // Browsers may block audio until the user has interacted with the page.
+  }
 }
 
 function clearExecutionLogs() {
@@ -1268,6 +1369,7 @@ function stopExecutionPolling() {
 }
 
 async function runFlowPreview() {
+  if (!(await confirmRunDevice())) return
   if (mode.value === 'xterm' || !isPreviewMode.value) {
     await runBackendExecution()
     return
@@ -1286,6 +1388,31 @@ async function runFlowPreview() {
   runtimeStepIndex.value = 0
   isFlowPreviewRunning.value = true
   await runNextFlowStep()
+}
+
+async function confirmRunDevice(): Promise<boolean> {
+  if (!selectedDeviceIp.value) {
+    ElMessage.warning(t('testManagement.messages.chooseDevice'))
+    return false
+  }
+
+  const robot = availableRobots.value.find((item) => item.ip === selectedDeviceIp.value)
+  const device = robot?.name ? `${robot.name} · ${robot.ip}` : selectedDeviceIp.value
+  try {
+    await ElMessageBox.confirm(
+      t('testManagement.messages.confirmRunDevice', { device }),
+      t('testManagement.messages.confirmRunTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('common.actions.confirm'),
+        cancelButtonText: t('common.actions.cancel'),
+        distinguishCancelAndClose: true
+      }
+    )
+    return true
+  } catch {
+    return false
+  }
 }
 
 async function runBackendExecution() {
@@ -1429,6 +1556,14 @@ async function pollExecutionRun(runId = activeExecutionRun.value?.id) {
 
 function applyBackendRunState(run: TestExecutionRun) {
   activeExecutionRun.value = run
+  const waitingEvent = [...run.events].reverse().find((event) => event.type === 'waiting_input')
+  if (waitingEvent) {
+    const alertKey = `${waitingEvent.created_at}_${waitingEvent.node_id || ''}_${waitingEvent.message || ''}`
+    if (alertKey !== lastInputAlertKey) {
+      lastInputAlertKey = alertKey
+      playInputAlert()
+    }
+  }
   if (run.mode === 'xterm') {
     if (isTerminalExecutionStatus(run.status)) stopExecutionPolling()
     return
@@ -1870,6 +2005,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .test-case-page {
   --tree-width: 320px;
+  --case-header-height: 56px;
   height: 100%;
   min-height: 0;
   display: grid;
@@ -1931,8 +2067,8 @@ onBeforeUnmount(() => {
 }
 
 .editor-head {
-  height: 64px;
-  flex: 0 0 64px;
+  order: -1;
+  flex: 0 0 var(--case-header-height);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
@@ -1942,20 +2078,27 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #dce3eb;
 }
 
+.editor-head h1,
+.case-subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .editor-head h1 {
   margin: 0;
   color: #142033;
   font-size: 18px;
   font-weight: 750;
-  line-height: 1.15;
+  line-height: 21px;
 }
 
 .case-subtitle {
-  display: inline-flex;
+  display: block;
   margin-top: 3px;
   color: #687386;
   font-size: 12px;
-  line-height: 1.2;
+  line-height: 15px;
 }
 
 .head-metrics {
@@ -1994,6 +2137,25 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
+.history-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #526173;
+  background: transparent;
+  cursor: pointer;
+}
+
+.history-icon:hover,
+.history-icon:focus-visible {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+
 .case-detail {
   position: relative;
   flex: 1;
@@ -2005,12 +2167,12 @@ onBeforeUnmount(() => {
 .editor-main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(160px, 1fr);
   box-sizing: border-box;
   min-width: 0;
   min-height: 0;
   height: 100%;
-  padding: 0 20px 20px;
+  padding: 0 20px 8px;
   overflow: auto;
 }
 
@@ -2074,13 +2236,14 @@ onBeforeUnmount(() => {
   transform: rotate(90deg);
 }
 
+.case-controls,
 .flow-actions {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.flow-actions, .flow-section .section-title {
+.flow-actions, .section-title {
   flex-wrap: wrap;
   gap: 8px;
 }
@@ -2115,23 +2278,23 @@ onBeforeUnmount(() => {
 }
 
 .case-editor-section {
-  padding: 18px 0;
-  border-bottom: 1px solid #dce3eb;
+  min-width: 0;
+  padding: 8px 0;
 }
 
 .flow-section {
+  min-width: 0;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(160px, 1fr);
-  row-gap: 12px;
-  padding: 18px 0 0;
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .editor-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 150px 150px;
-  gap: 12px;
-  margin-top: 12px;
+  gap: 8px 12px;
+  margin-top: 8px;
 }
 
 .edit-field {
@@ -2164,6 +2327,7 @@ onBeforeUnmount(() => {
 
 .node-canvas {
   position: relative;
+  min-height: 0;
   overflow: auto;
   border: 1px solid #dce3eb;
   background: #eef3f8;
