@@ -15,6 +15,6 @@ const { t } = useI18n()
   height: 100%;
   display: grid;
   place-items: center;
-  background: #f5f7fa;
+  background: transparent;
 }
 </style>

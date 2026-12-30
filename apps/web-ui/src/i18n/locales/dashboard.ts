@@ -35,6 +35,137 @@ interface DashboardMessages {
     onlineTools: string
     bridgeGptToken: string
     pipSettingsReview: string
+    softwareManagement: string
+    defectAnalysis: string
+    agingValidation: string
+  }
+  command: {
+    title: string
+    subtitle: string
+    live: string
+    refresh: string
+    refreshing: string
+    loadFailed: string
+    updatedAt: string
+    noAccess: string
+    groups: {
+      system: string
+      testing: string
+      versions: string
+      engineering: string
+      tools: string
+    }
+    boards: {
+      systemHealth: string
+      systemRisk: string
+      uploads: string
+      devices: string
+      software: string
+      bom: string
+      testVersions: string
+      engineering: string
+      bridgeTokens: string
+    }
+    metrics: {
+      total: string
+      success: string
+      failed: string
+      successRate: string
+      running: string
+      todayTotal: string
+      todaySuccess: string
+      todayFailed: string
+      todaySuccessRate: string
+      online: string
+      offline: string
+      abnormal: string
+      totalDevices: string
+      versionOnline: string
+      activeJobs: string
+      failedJobs: string
+      enabledSchedules: string
+      bomRecords: string
+      bomChecks: string
+      bomPassed: string
+      bomFailed: string
+      bomPending: string
+      bomNa: string
+      bomAlerts: string
+      productsScanned: string
+      matchedProducts: string
+      parentMenus: string
+      components: string
+      comparisonEnabled: string
+      comparisonDisabled: string
+      updated: string
+      missingCommit: string
+      scanCount: string
+      totalAlerts: string
+      pendingAlerts: string
+      remaining: string
+      quota: string
+      used: string
+      todayUsed: string
+      healthyFunctions: string
+      cpuUsage: string
+      memoryUsage: string
+    }
+    healthFunctions: {
+      system: string
+      database: string
+      uploads: string
+      devices: string
+      versions: string
+      engineering: string
+    }
+    healthAxes: {
+      system: string
+      database: string
+      uploads: string
+      devices: string
+      versions: string
+      engineering: string
+    }
+    riskFactors: {
+      account: string
+      usage: string
+      cpu: string
+      memory: string
+      network: string
+      devices: string
+      database: string
+      storage: string
+      integrations: string
+    }
+    riskLevels: {
+      L: string
+      M: string
+      H: string
+      C: string
+    }
+    analysis: {
+      uploadShare: string
+      uploadShareHint: string
+      uploadVolume: string
+      uploadVolumeHint: string
+      lastMonth: string
+      otherProducts: string
+      noUploadTrend: string
+      systemHealth: string
+      systemHealthHint: string
+      systemRisk: string
+      systemRiskHint: string
+    }
+    openBoard: string
+    unavailable: string
+    tokenNotConfigured: string
+    noSoftwareVersions: string
+    lamps: {
+      ok: string
+      warn: string
+      error: string
+      pending: string
+    }
   }
   status: {
     active: string
@@ -147,8 +278,8 @@ export const dashboardMessages: Record<DashboardLocale, DashboardMessages> = {
     simulatingDisabled: '已关闭 Simulating（MongoDB）',
     sqliteFallbackEnabled: 'MongoDB 不可用，已切换 SQLite 兜底',
     simulatingUpdateFailed: '更新 Simulating 失败',
-    brandAria: '打开生产测试',
-    navigationAria: '生产测试导航',
+    brandAria: '打开 Opentrons Test Engine',
+    navigationAria: 'Opentrons Test Engine 导航',
     nav: {
       productLineTests: '产品线测试',
       dataAutomationUpload: '数据自动化上传',
@@ -168,6 +299,137 @@ export const dashboardMessages: Record<DashboardLocale, DashboardMessages> = {
       onlineTools: '在线工具',
       bridgeGptToken: 'Bridge GPT Token',
       pipSettingsReview: 'Pip Settings Review',
+      softwareManagement: '软件管理',
+      defectAnalysis: '缺陷分析',
+      agingValidation: '老化验证',
+    },
+    command: {
+      title: '运营看板',
+      subtitle: '按系统、测试、版本、工程和工具汇总当前生产状态。',
+      live: '实时汇总',
+      refresh: '刷新看板',
+      refreshing: '正在刷新…',
+      loadFailed: '看板数据读取失败',
+      updatedAt: '更新于',
+      noAccess: '当前账号没有可展示的模块看板。',
+      groups: {
+        system: '系统',
+        testing: '测试',
+        versions: '版本',
+        engineering: '工程',
+        tools: '工具',
+      },
+      boards: {
+        systemHealth: '系统服务健康',
+        systemRisk: '系统服务风险',
+        uploads: '数据上传',
+        devices: '设备管理',
+        software: '软件管理',
+        bom: 'BOM 版本',
+        testVersions: 'Test Versions',
+        engineering: '工程变更',
+        bridgeTokens: 'Bridge GPT Token',
+      },
+      metrics: {
+        total: '总计上传',
+        success: '成功',
+        failed: '失败',
+        successRate: '成功率',
+        running: '进行中',
+        todayTotal: '今日数据',
+        todaySuccess: '今日成功',
+        todayFailed: '今日失败',
+        todaySuccessRate: '今日成功率',
+        online: '在线设备',
+        offline: '离线设备',
+        abnormal: '连接异常',
+        totalDevices: '扫描设备',
+        versionOnline: '在线台数',
+        activeJobs: '升级中',
+        failedJobs: '升级失败',
+        enabledSchedules: '自动升级任务',
+        bomRecords: '核对记录',
+        bomChecks: '总计核对',
+        bomPassed: '通过',
+        bomFailed: '异常',
+        bomPending: '待确认',
+        bomNa: '不适用',
+        bomAlerts: '核对告警',
+        productsScanned: '扫描产品',
+        matchedProducts: '匹配产品',
+        parentMenus: '父级菜单',
+        components: '组件数量',
+        comparisonEnabled: '参与对比',
+        comparisonDisabled: '未参与对比',
+        updated: '已更新',
+        missingCommit: '缺少提交',
+        scanCount: '扫描次数',
+        totalAlerts: '累计异常',
+        pendingAlerts: '待处理异常',
+        remaining: '当前余额',
+        quota: '总额度',
+        used: '已使用',
+        todayUsed: '今日使用',
+        healthyFunctions: '健康功能',
+        cpuUsage: '进程 CPU',
+        memoryUsage: '进程内存',
+      },
+      healthFunctions: {
+        system: '系统服务',
+        database: '数据库',
+        uploads: '数据上传',
+        devices: '设备扫描',
+        versions: '版本核对',
+        engineering: '工程协同',
+      },
+      healthAxes: {
+        system: '系统',
+        database: '数据',
+        uploads: '上传',
+        devices: '设备',
+        versions: '版本',
+        engineering: '工程',
+      },
+      riskFactors: {
+        account: '当前账户',
+        usage: '使用负荷',
+        cpu: '系统资源',
+        memory: '内存资源',
+        network: '网络延时',
+        devices: '设备连接',
+        database: '数据库',
+        storage: '磁盘空间',
+        integrations: '外部服务',
+      },
+      riskLevels: {
+        L: '低风险',
+        M: '中风险',
+        H: '高风险',
+        C: '严重风险',
+      },
+      analysis: {
+        uploadShare: '产品上传比率',
+        uploadShareHint: '按产品统计近一个月每日上传占比',
+        uploadVolume: '产品上传量',
+        uploadVolumeHint: '近一个月各产品上传次数',
+        lastMonth: '近 30 天',
+        otherProducts: '其他',
+        noUploadTrend: '近一个月暂无产品上传记录',
+        systemHealth: '功能资源占比',
+        systemHealthHint: '按各功能扫描耗时和数据占用估算系统资源比例',
+        systemRisk: '服务风险等级',
+        systemRiskHint: '综合账户、使用、系统资源、内存、网络延时等评估异常或停机风险',
+      },
+      openBoard: '打开模块',
+      unavailable: '暂无数据',
+      tokenNotConfigured: 'Bridge GPT Token 尚未配置',
+      noSoftwareVersions: '当前没有在线软件版本',
+      lamps: {
+        ok: '更新正常',
+        warn: '连接或更新异常',
+        error: 'API 或配置异常',
+        pending: '正在检测状态',
+      },
     },
     status: {
       active: '可用',
@@ -175,8 +437,8 @@ export const dashboardMessages: Record<DashboardLocale, DashboardMessages> = {
       planned: '规划中',
     },
     dashboard: {
-      eyebrow: 'OPENTRONS 生产系统',
-      title: '生产测试',
+      eyebrow: 'OPENTRONS TEST ENGINE',
+      title: '运营看板',
       introduction: '统一管理工厂数据、机器人操作、上传记录、分析流程和自动化入口。',
       openOperations: '数据自动化上传',
       viewModules: '查看功能模块',
@@ -299,8 +561,8 @@ export const dashboardMessages: Record<DashboardLocale, DashboardMessages> = {
     simulatingDisabled: 'Simulating disabled (MongoDB)',
     sqliteFallbackEnabled: 'MongoDB unavailable; using SQLite fallback',
     simulatingUpdateFailed: 'Failed to update simulating mode',
-    brandAria: 'Open Productions testing',
-    navigationAria: 'Productions testing navigation',
+    brandAria: 'Open Opentrons Test Engine',
+    navigationAria: 'Opentrons Test Engine navigation',
     nav: {
       productLineTests: 'Product Line Tests',
       dataAutomationUpload: 'Automated Data Upload',
@@ -320,6 +582,137 @@ export const dashboardMessages: Record<DashboardLocale, DashboardMessages> = {
       onlineTools: 'Online Tools',
       bridgeGptToken: 'Bridge GPT Token',
       pipSettingsReview: 'Pip Settings Review',
+      softwareManagement: 'Software Management',
+      defectAnalysis: 'Defect Analysis',
+      agingValidation: 'Aging Validation',
+    },
+    command: {
+      title: 'Operations Board',
+      subtitle: 'Live summaries grouped by system, testing, versions, engineering, and tools.',
+      live: 'Live summary',
+      refresh: 'Refresh board',
+      refreshing: 'Refreshing…',
+      loadFailed: 'Unable to load dashboard data',
+      updatedAt: 'Updated',
+      noAccess: 'This account has no module boards to display.',
+      groups: {
+        system: 'System',
+        testing: 'Testing',
+        versions: 'Versions',
+        engineering: 'Engineering',
+        tools: 'Tools',
+      },
+      boards: {
+        systemHealth: 'System Service Health',
+        systemRisk: 'System Service Risk',
+        uploads: 'Data Upload',
+        devices: 'Device Management',
+        software: 'Software Management',
+        bom: 'BOM Versions',
+        testVersions: 'Test Versions',
+        engineering: 'Engineering Changes',
+        bridgeTokens: 'Bridge GPT Token',
+      },
+      metrics: {
+        total: 'Total uploads',
+        success: 'Succeeded',
+        failed: 'Failed',
+        successRate: 'Success rate',
+        running: 'Running',
+        todayTotal: 'Today',
+        todaySuccess: 'Succeeded today',
+        todayFailed: 'Failed today',
+        todaySuccessRate: 'Today success rate',
+        online: 'Online devices',
+        offline: 'Offline devices',
+        abnormal: 'Connection issues',
+        totalDevices: 'Scanned devices',
+        versionOnline: 'Online',
+        activeJobs: 'Upgrading',
+        failedJobs: 'Upgrade failed',
+        enabledSchedules: 'Auto-upgrade tasks',
+        bomRecords: 'Check records',
+        bomChecks: 'Total checks',
+        bomPassed: 'Passed',
+        bomFailed: 'Abnormal',
+        bomPending: 'Pending',
+        bomNa: 'Not applicable',
+        bomAlerts: 'Check alerts',
+        productsScanned: 'Products scanned',
+        matchedProducts: 'Matched products',
+        parentMenus: 'Parent menus',
+        components: 'Components',
+        comparisonEnabled: 'In comparison',
+        comparisonDisabled: 'Not in comparison',
+        updated: 'Updated',
+        missingCommit: 'Missing commit',
+        scanCount: 'Scans',
+        totalAlerts: 'Total alerts',
+        pendingAlerts: 'Pending alerts',
+        remaining: 'Remaining',
+        quota: 'Quota',
+        used: 'Used',
+        todayUsed: 'Used today',
+        healthyFunctions: 'Healthy functions',
+        cpuUsage: 'Process CPU',
+        memoryUsage: 'Process memory',
+      },
+      healthFunctions: {
+        system: 'System',
+        database: 'Database',
+        uploads: 'Uploads',
+        devices: 'Devices',
+        versions: 'Versions',
+        engineering: 'Engineering',
+      },
+      healthAxes: {
+        system: 'SYS',
+        database: 'DB',
+        uploads: 'UPL',
+        devices: 'DEV',
+        versions: 'VER',
+        engineering: 'ENG',
+      },
+      riskFactors: {
+        account: 'Account',
+        usage: 'Usage',
+        cpu: 'System load',
+        memory: 'Memory',
+        network: 'Network latency',
+        devices: 'Device links',
+        database: 'Database',
+        storage: 'Disk',
+        integrations: 'Integrations',
+      },
+      riskLevels: {
+        L: 'Low',
+        M: 'Medium',
+        H: 'High',
+        C: 'Critical',
+      },
+      analysis: {
+        uploadShare: 'Product upload share',
+        uploadShareHint: 'Daily upload share by product over the last month',
+        uploadVolume: 'Product upload volume',
+        uploadVolumeHint: 'Upload counts by product over the last month',
+        lastMonth: 'Last 30 days',
+        otherProducts: 'Other',
+        noUploadTrend: 'No product uploads in the last month',
+        systemHealth: 'Function resource share',
+        systemHealthHint: 'Estimated from each function scan time and data footprint',
+        systemRisk: 'Service risk level',
+        systemRiskHint: 'Combines account, usage, system load, memory, and network latency into downtime risk',
+      },
+      openBoard: 'Open module',
+      unavailable: 'No data',
+      tokenNotConfigured: 'Bridge GPT Token is not configured',
+      noSoftwareVersions: 'No online software versions',
+      lamps: {
+        ok: 'Updating normally',
+        warn: 'Connection or update issue',
+        error: 'API or configuration issue',
+        pending: 'Checking status',
+      },
     },
     status: {
       active: 'Active',
@@ -327,8 +720,8 @@ export const dashboardMessages: Record<DashboardLocale, DashboardMessages> = {
       planned: 'Planned',
     },
     dashboard: {
-      eyebrow: 'OPENTRONS FACTORY SYSTEMS',
-      title: 'Productions testing',
+      eyebrow: 'OPENTRONS TEST ENGINE',
+      title: 'Operations Board',
       introduction: 'Factory data, robot operations, upload records, analysis workflows, and automation entry points.',
       openOperations: 'Automated Data Upload',
       viewModules: 'View Modules',

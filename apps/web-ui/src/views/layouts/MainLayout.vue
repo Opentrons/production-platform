@@ -1,10 +1,10 @@
 <template>
-  <div class="app-container">
-    <header class="app-header">
+  <div class="app-container" :class="{ 'is-embedded': embedded }">
+    <header v-if="!embedded" class="app-header">
       <div class="header-left">
         <div class="header-brand" :aria-label="t('layout.brand')">
           <span class="header-brand-mark" aria-hidden="true">T</span>
-          <span class="header-brand-text">Productions Testing</span>
+          <span class="header-brand-text">{{ t('layout.brand') }}</span>
         </div>
       </div>
       <div class="header-right">
@@ -67,7 +67,7 @@
     </header>
     
     <div class="app-body">
-      <aside class="app-sidebar" :class="{ 'is-collapsed': sidebarCollapsed }">
+      <aside v-if="!embedded" class="app-sidebar" :class="{ 'is-collapsed': sidebarCollapsed }">
         <el-menu
           :default-active="activeMenu"
           class="sidebar-menu"
@@ -97,7 +97,7 @@
         </el-menu>
       </aside>
 
-      <div class="sidebar-divider">
+      <div v-if="!embedded" class="sidebar-divider">
         <el-tooltip
           :content="sidebarCollapsed ? t('layout.expandSidebar') : t('layout.collapseSidebar')"
           placement="right"
@@ -139,6 +139,9 @@ const healthStore = useHealthStore()
 const messageStore = useMessageStore()
 const authStore = useAuthStore()
 const { locale, t } = useAppLocale()
+withDefaults(defineProps<{ embedded?: boolean }>(), {
+  embedded: false,
+})
 const sidebarCollapsed = ref(false)
 const HEALTH_REFRESH_INTERVAL_MS = 10 * 60 * 1000
 const MESSAGE_REFRESH_INTERVAL_MS = 30 * 1000
@@ -353,6 +356,15 @@ onUnmounted(() => {
   flex-direction: column;
   height: 100vh;
   background-color: #f5f7fa;
+}
+
+.app-container.is-embedded {
+  height: 100%;
+  background: transparent;
+}
+
+.app-container.is-embedded .app-main {
+  background: transparent;
 }
 
 .app-header {

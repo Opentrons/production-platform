@@ -1,9 +1,12 @@
 <template>
   <main class="register-page">
-    <LocaleSwitcher class="register-locale-switcher" variant="surface" />
+    <LocaleSwitcher class="register-locale-switcher" variant="dark" />
     <section class="register-panel">
       <div class="register-form-wrap">
-        <img class="register-wordmark" :src="productionsLogo" alt="Productions" />
+        <div class="register-brand">
+          <img class="register-brand-mark" :src="opentronsMark" alt="" />
+          <span>Opentrons Test Engine</span>
+        </div>
         <div class="register-heading">
           <h1>{{ t('auth.register.title') }}</h1>
           <p>{{ t('auth.register.subtitle') }}</p>
@@ -97,7 +100,7 @@
 import axios from 'axios'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import productionsLogo from '@/assets/dashboard/productions-logo.svg'
+import opentronsMark from '@/assets/dashboard/opentrons-mark.svg'
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import { authApi } from '@/scripts/api/auth'
 import { useAppLocale } from '@/i18n'
@@ -175,8 +178,11 @@ async function submit(): Promise<void> {
   min-height: 100vh;
   display: grid;
   place-items: center;
-  background: #e9f1f3;
-  color: #182126;
+  color: #d7eef8;
+  background:
+    radial-gradient(circle at 12% 8%, rgba(56, 196, 232, 0.22), transparent 26%),
+    radial-gradient(circle at 86% 0%, rgba(46, 122, 214, 0.24), transparent 30%),
+    linear-gradient(180deg, #06111b 0%, #081827 48%, #07131f 100%);
 }
 .register-locale-switcher {
   position: absolute;
@@ -192,22 +198,40 @@ async function submit(): Promise<void> {
   width: min(100%, 430px);
   margin: 0 auto;
   padding: 32px;
-  border: 1px solid #d5dfe2;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.97);
-  box-shadow: 0 20px 54px rgba(47, 66, 73, 0.13);
+  border: 1px solid rgba(186, 236, 250, 0.28);
+  border-radius: 20px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04)),
+    rgba(10, 28, 42, 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 18px 40px rgba(0, 8, 18, 0.22);
+  backdrop-filter: blur(22px) saturate(1.45);
 }
-.register-wordmark {
-  width: 180px;
+.register-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin-bottom: 28px;
+  color: #eef9ff;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+.register-brand-mark {
+  width: 36px;
+  height: 36px;
+  flex: none;
 }
 .register-heading h1 {
   margin: 0 0 8px;
+  color: #f3fbff;
   font-size: 24px;
 }
 .register-heading p {
   margin: 0 0 24px;
-  color: #607078;
+  color: #8fb6c7;
   font-size: 13px;
   line-height: 1.5;
 }
@@ -218,7 +242,7 @@ async function submit(): Promise<void> {
 .register-form label {
   display: grid;
   gap: 8px;
-  color: #354249;
+  color: #c5deea;
   font-size: 12px;
   font-weight: 700;
 }
@@ -226,17 +250,17 @@ async function submit(): Promise<void> {
 .register-form select {
   height: 44px;
   padding: 0 12px;
-  border: 1px solid #cfd9dd;
-  border-radius: 6px;
-  background: #fff;
-  color: #182126;
+  border: 1px solid rgba(186, 236, 250, 0.22);
+  border-radius: 12px;
+  background: rgba(8, 24, 38, 0.55);
+  color: #e8f6fc;
   font: inherit;
 }
 .register-form input:focus,
 .register-form select:focus {
   outline: 0;
-  border-color: #07809a;
-  box-shadow: 0 0 0 3px rgba(7, 128, 154, 0.11);
+  border-color: #5ad0f0;
+  box-shadow: 0 0 0 3px rgba(90, 208, 240, 0.16);
 }
 .register-error,
 .register-success {
@@ -247,20 +271,23 @@ async function submit(): Promise<void> {
 }
 .register-error {
   border-left: 3px solid #c63f3f;
-  background: #fff3f3;
-  color: #9c2f2f;
+  background: rgba(198, 63, 63, 0.16);
+  color: #ffb4a8;
 }
 .register-success {
   border-left: 3px solid #1f7a4d;
-  background: #edf8f1;
-  color: #1f7a4d;
+  background: rgba(31, 122, 77, 0.18);
+  color: #8fe0b3;
 }
 .register-submit {
   height: 46px;
   border: 0;
-  border-radius: 6px;
-  background: #087f96;
-  color: #fff;
+  border: 1px solid rgba(92, 214, 255, 0.45);
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(120, 220, 255, 0.24), rgba(255, 255, 255, 0.08)),
+    rgba(16, 58, 82, 0.46);
+  color: #e7f7ff;
   font-size: 13px;
   font-weight: 750;
   cursor: pointer;
@@ -275,7 +302,7 @@ async function submit(): Promise<void> {
   font-size: 13px;
 }
 .register-footer a {
-  color: #087f96;
+  color: #9fe7ff;
   text-decoration: none;
   font-weight: 650;
 }

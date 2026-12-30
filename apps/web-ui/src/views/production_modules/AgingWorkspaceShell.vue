@@ -1,12 +1,12 @@
 <template>
   <main class="aging-workspace">
     <header class="aging-topbar">
-      <RouterLink to="/" class="aging-brand" aria-label="Productions"><img src="@/assets/dashboard/productions-logo.svg" alt="Productions" /></RouterLink>
+      <RouterLink to="/" class="aging-brand" aria-label="Opentrons Test Engine"><img src="@/assets/dashboard/opentrons-mark.svg" alt="Opentrons Test Engine" /></RouterLink>
       <span class="aging-divider"></span><span class="aging-module">{{ c.module }}</span>
       <div class="aging-account"><LocaleSwitcher variant="dark" /><AuthUserMenu variant="dark" /></div>
     </header>
     <div class="aging-content">
-      <nav class="aging-breadcrumb"><RouterLink to="/">Productions</RouterLink><ChevronRight :size="13" /><span>{{ c.module }}</span></nav>
+      <nav class="aging-breadcrumb"><RouterLink to="/">Opentrons Test Engine</RouterLink><ChevronRight :size="13" /><span>{{ c.module }}</span></nav>
       <div class="aging-heading"><div><span class="aging-eyebrow">AGING VALIDATION</span><h1>{{ c.title }}</h1><p>{{ c.intro }}</p></div><slot name="heading-actions" /></div>
       <nav class="aging-tabs" :aria-label="c.module">
         <RouterLink :to="{ name: 'LifetimeDashboard' }" :class="{ active: route.name === 'LifetimeDashboard' }" :aria-current="route.name === 'LifetimeDashboard' ? 'page' : undefined"><LayoutDashboard :size="17" />{{ progressCopy.home }}</RouterLink>

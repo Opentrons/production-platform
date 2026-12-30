@@ -1,0 +1,127 @@
+.command-feature-shell {
+  height: 100vh;
+  overflow: hidden;
+}
+
+.command-feature-shell a.glass-nav,
+.command-feature-shell .command-brand {
+  text-decoration: none;
+}
+
+.command-feature-shell .command-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100vh;
+  padding-bottom: 18px;
+}
+
+.command-feature-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.command-feature-heading h1 {
+  margin: 0;
+  color: #f3fbff;
+  font-size: 22px;
+  letter-spacing: -0.03em;
+}
+
+.command-home-button {
+  flex: none;
+  min-width: 118px;
+}
+
+.command-feature-stage {
+  flex: 1;
+  min-height: 0;
+  margin-top: 14px;
+  overflow: auto;
+  border-radius: 20px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03)),
+    rgba(10, 28, 42, 0.42);
+  color: #d7eef8;
+}
+
+.command-feature-stage .app-container,
+.command-feature-stage .app-container.is-embedded {
+  height: 100%;
+  background: transparent;
+}
+
+.command-feature-stage .dashboard-shell,
+.command-feature-stage .downloads-page,
+.command-feature-stage .versions-shell,
+.command-feature-stage .test-versions-page,
+.command-feature-stage .bridge-token-page,
+.command-feature-stage .ecn-page,
+.command-feature-stage .agent-page,
+.command-feature-stage .defect-search-page,
+.command-feature-stage .aging-workspace,
+.command-feature-stage .information-page,
+.command-feature-stage .pip-settings-page {
+  min-height: 100%;
+  height: auto;
+}
+
+.command-feature-stage .agent-page {
+  height: 100%;
+  min-height: 100%;
+}
+
+.command-feature-stage .versions-shell .sidebar {
+  height: auto;
+  min-height: 100%;
+}
+
+.command-feature-shell .command-downloads-topbar,
+.command-feature-shell .app-header,
+.command-feature-shell .app-sidebar,
+.command-feature-shell .sidebar-divider,
+.command-feature-shell .defect-search-topbar,
+.command-feature-shell .aging-topbar,
+.command-feature-shell .test-versions-brand,
+.command-feature-shell .test-versions-home,
+.command-feature-shell .bridge-token-header,
+.command-feature-shell .ps-page-header,
+.command-feature-shell .information-page > .information-shell > .back-link,
+.command-feature-shell .versions-shell .brand-block {
+  display: none !important;
+}
+
+.command-feature-shell .test-versions-header {
+  min-height: 0;
+  justify-content: flex-end;
+  padding: 12px 20px 0;
+  background: transparent;
+  color: inherit;
+}
+
+.command-feature-shell .test-versions-header .auth-user-menu,
+.command-feature-shell .agent-header .auth-user-menu {
+  display: none !important;
+}
+
+.glass-nav.is-active {
+  border-color: rgba(92, 214, 255, 0.78);
+  background:
+    linear-gradient(180deg, rgba(120, 220, 255, 0.24), rgba(255, 255, 255, 0.08)),
+    rgba(16, 58, 82, 0.46);
+}
+
+@media (max-width: 980px) {
+  .command-feature-shell,
+  .command-feature-shell .command-main {
+    height: auto;
+    overflow: visible;
+  }
+
+  .command-feature-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

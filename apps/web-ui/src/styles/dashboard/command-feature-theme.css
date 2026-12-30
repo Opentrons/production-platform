@@ -1,0 +1,646 @@
+body:has(.command-shell) {
+  background: #07131f;
+}
+
+body:has(.command-shell) .el-overlay,
+body:has(.command-shell) .el-dialog,
+body:has(.command-shell) .el-message-box,
+body:has(.command-shell) .el-drawer,
+body:has(.command-shell) .el-popper,
+body:has(.command-shell) .el-select-dropdown,
+body:has(.command-shell) .el-picker-panel,
+body:has(.command-shell) .el-dropdown-menu {
+  --el-bg-color: #0d2233;
+  --el-bg-color-overlay: #10283a;
+  --el-text-color-primary: #e8f6fc;
+  --el-text-color-regular: #c5deea;
+  --el-text-color-secondary: #8fb6c7;
+  --el-text-color-placeholder: #6f93a4;
+  --el-border-color: rgba(186, 236, 250, 0.22);
+  --el-border-color-light: rgba(186, 236, 250, 0.16);
+  --el-border-color-lighter: rgba(186, 236, 250, 0.12);
+  --el-fill-color: rgba(255, 255, 255, 0.06);
+  --el-fill-color-light: rgba(255, 255, 255, 0.04);
+  --el-fill-color-blank: rgba(8, 24, 38, 0.72);
+  --el-color-primary: #5ad0f0;
+  --el-mask-color: rgba(4, 12, 20, 0.62);
+}
+
+.command-feature-stage.command-glass {
+  color-scheme: dark;
+  color: #d7eef8;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03)),
+    rgba(10, 28, 42, 0.42);
+}
+
+.command-feature-stage {
+  --el-bg-color: rgba(10, 28, 42, 0.55);
+  --el-bg-color-overlay: #0d2233;
+  --el-bg-color-page: transparent;
+  --el-text-color-primary: #e8f6fc;
+  --el-text-color-regular: #c5deea;
+  --el-text-color-secondary: #8fb6c7;
+  --el-text-color-placeholder: #6f93a4;
+  --el-border-color: rgba(186, 236, 250, 0.22);
+  --el-border-color-light: rgba(186, 236, 250, 0.16);
+  --el-border-color-lighter: rgba(186, 236, 250, 0.12);
+  --el-border-color-extra-light: rgba(186, 236, 250, 0.08);
+  --el-fill-color: rgba(255, 255, 255, 0.06);
+  --el-fill-color-light: rgba(255, 255, 255, 0.04);
+  --el-fill-color-lighter: rgba(255, 255, 255, 0.03);
+  --el-fill-color-blank: rgba(8, 24, 38, 0.55);
+  --el-fill-color-dark: rgba(255, 255, 255, 0.1);
+  --el-color-primary: #5ad0f0;
+  --el-color-primary-light-3: #7ad9f3;
+  --el-color-primary-light-5: #9be3f6;
+  --el-color-primary-light-7: rgba(90, 208, 240, 0.28);
+  --el-color-primary-light-8: rgba(90, 208, 240, 0.18);
+  --el-color-primary-light-9: rgba(90, 208, 240, 0.1);
+  --el-disabled-bg-color: rgba(255, 255, 255, 0.04);
+  --el-disabled-text-color: #6f93a4;
+  --el-mask-color: rgba(4, 12, 20, 0.62);
+}
+
+.command-feature-stage .app-container,
+.command-feature-stage .app-body,
+.command-feature-stage .app-main,
+.command-feature-stage .home-view,
+.command-feature-stage .dashboard-shell,
+.command-feature-stage .downloads-page,
+.command-feature-stage .versions-shell,
+.command-feature-stage .main-content,
+.command-feature-stage .test-versions-page,
+.command-feature-stage .bridge-token-page,
+.command-feature-stage .ecn-page,
+.command-feature-stage .agent-page,
+.command-feature-stage .defect-search-page,
+.command-feature-stage .aging-workspace,
+.command-feature-stage .information-page,
+.command-feature-stage .pip-settings-page,
+.command-feature-stage .settings-page,
+.command-feature-stage .devices-page,
+.command-feature-stage .devices-view,
+.command-feature-stage .app-main > * {
+  background: transparent !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .devices-view {
+  --console-text: #e8f6fc !important;
+  --console-muted: #8fb6c7 !important;
+  --console-border: rgba(186, 236, 250, 0.18) !important;
+  --console-bg: transparent !important;
+  --console-active: rgba(255, 255, 255, 0.06) !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage :is(
+  h1, h2, h3, h4, h5, h6,
+  .page-header,
+  .card-header,
+  .header-title,
+  .page-title,
+  .section-title
+) {
+  color: #f3fbff;
+}
+
+.command-feature-stage :is(
+  p, label, legend, small, dt, dd, li, td, th, span
+) {
+  color: inherit;
+}
+
+.command-feature-stage .el-card,
+.command-feature-stage .el-table,
+.command-feature-stage .el-table__inner-wrapper,
+.command-feature-stage .el-table tr,
+.command-feature-stage .el-table th.el-table__cell,
+.command-feature-stage .el-table td.el-table__cell,
+.command-feature-stage .el-descriptions,
+.command-feature-stage .el-collapse,
+.command-feature-stage .el-collapse-item__header,
+.command-feature-stage .el-collapse-item__wrap,
+.command-feature-stage .el-tabs__header,
+.command-feature-stage .el-tabs__nav-wrap,
+.command-feature-stage .el-empty,
+.command-feature-stage .el-alert,
+.command-feature-stage .el-pagination,
+.command-feature-stage .el-form,
+.command-feature-stage .el-upload,
+.command-feature-stage .el-upload-dragger {
+  background: transparent !important;
+  color: #d7eef8;
+  border-color: rgba(186, 236, 250, 0.18);
+}
+
+.command-feature-stage .el-table th.el-table__cell {
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: #9fe7ff;
+}
+
+.command-feature-stage .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
+  background: rgba(255, 255, 255, 0.03) !important;
+}
+
+.command-feature-stage .el-table__body tr:hover > td.el-table__cell {
+  background: rgba(90, 208, 240, 0.08) !important;
+}
+
+.command-feature-stage .el-input__wrapper,
+.command-feature-stage .el-textarea__inner,
+.command-feature-stage .el-select__wrapper,
+.command-feature-stage .el-input-number,
+.command-feature-stage input:not([type="checkbox"]):not([type="radio"]),
+.command-feature-stage textarea,
+.command-feature-stage select {
+  background: rgba(8, 24, 38, 0.55) !important;
+  color: #e8f6fc !important;
+  border-color: rgba(186, 236, 250, 0.22);
+  box-shadow: 0 0 0 1px rgba(186, 236, 250, 0.18) inset;
+}
+
+.command-feature-stage .el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.is-link):not(.is-text) {
+  --el-button-bg-color: rgba(255, 255, 255, 0.06);
+  --el-button-text-color: #e8f6fc;
+  --el-button-border-color: rgba(186, 236, 250, 0.24);
+  --el-button-hover-bg-color: rgba(90, 208, 240, 0.14);
+  --el-button-hover-text-color: #f3fbff;
+  --el-button-hover-border-color: rgba(92, 214, 255, 0.55);
+}
+
+.command-feature-stage .el-tabs__item {
+  color: #8fb6c7;
+}
+
+.command-feature-stage .el-tabs__item.is-active,
+.command-feature-stage .el-tabs__item:hover {
+  color: #9fe7ff;
+}
+
+.command-feature-stage .el-tabs__active-bar {
+  background: #5ad0f0;
+}
+
+.command-feature-stage .el-empty__description p,
+.command-feature-stage .el-form-item__label {
+  color: #8fb6c7;
+}
+
+.command-feature-stage .versions-shell .sidebar {
+  border-right: 1px solid rgba(186, 236, 250, 0.16);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02)),
+    rgba(6, 18, 30, 0.28);
+}
+
+.command-feature-stage .versions-shell .nav-item,
+.command-feature-stage .aging-tabs a,
+.command-feature-stage .defect-section-tabs a {
+  color: #8fb6c7;
+}
+
+.command-feature-stage .versions-shell .nav-item.is-active,
+.command-feature-stage .aging-tabs a.active,
+.command-feature-stage .defect-section-tabs a.is-active {
+  color: #9fe7ff;
+}
+
+.command-feature-stage .progress-device,
+.command-feature-stage .project-card,
+.command-feature-stage .folder-panel,
+.command-feature-stage .bulk-panel,
+.command-feature-stage .test-version-table-shell,
+.command-feature-stage .test-version-group,
+.command-feature-stage .monitor-panel,
+.command-feature-stage .monitor-dashboard > div {
+  border-color: rgba(186, 236, 250, 0.2) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
+    rgba(8, 24, 38, 0.38) !important;
+  color: #d7eef8;
+}
+
+.command-feature-stage .aging-heading h1,
+.command-feature-stage .aging-heading p,
+.command-feature-stage .defect-search-heading h1,
+.command-feature-stage .defect-search-intro,
+.command-feature-stage .downloads-heading h1,
+.command-feature-stage .downloads-copy,
+.command-feature-stage .page-heading h1,
+.command-feature-stage .introduction {
+  color: inherit;
+}
+
+.command-feature-stage .aging-heading h1,
+.command-feature-stage .defect-search-heading h1,
+.command-feature-stage .downloads-heading h1,
+.command-feature-stage .page-heading h1,
+.command-feature-stage .page-title,
+.command-feature-stage .setting-panel,
+.command-feature-stage .setting-panel h2,
+.command-feature-stage .setting-panel h3,
+.command-feature-stage .agent-page,
+.command-feature-stage .agent-page h1,
+.command-feature-stage .bridge-token-page,
+.command-feature-stage .bridge-token-page h1 {
+  color: #f3fbff !important;
+}
+
+.command-feature-stage .setting-panel,
+.command-feature-stage .workflow-attention-board,
+.command-feature-stage .workspace,
+.command-feature-stage .empty-project-state,
+.command-feature-stage .agent-composer-shell,
+.command-feature-stage .agent-composer,
+.command-feature-stage .ecn-tabs,
+.command-feature-stage .state-panel,
+.command-feature-stage .secondary-button,
+.command-feature-stage .refresh-button {
+  border-color: rgba(186, 236, 250, 0.2) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
+    rgba(8, 24, 38, 0.38) !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .aging-breadcrumb a,
+.command-feature-stage .defect-search-breadcrumb a {
+  color: #8fb6c7;
+}
+
+.command-feature-stage .main-content,
+.command-feature-stage .workflow-list-panel,
+.command-feature-stage .workflow-attention-board,
+.command-feature-stage .workflow-attention-board article,
+.command-feature-stage .attention-board-header {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
+    rgba(8, 24, 38, 0.28) !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .stat-item,
+.command-feature-stage .pie-stat,
+.command-feature-stage .interactive-pie,
+.command-feature-stage .panel,
+.command-feature-stage .test-case-tree,
+.command-feature-stage .empty-editor,
+.command-feature-stage .test-footer,
+.command-feature-stage .agent-header,
+.command-feature-stage .agent-nav,
+.command-feature-stage .agent-rail,
+.command-feature-stage .agent-conversation,
+.command-feature-stage .agent-markdown,
+.command-feature-stage .ps-sidebar,
+.command-feature-stage .monitor-dashboard,
+.command-feature-stage .filter-bar,
+.command-feature-stage .toolbar,
+.command-feature-stage .page-toolbar,
+.command-feature-stage .el-card {
+  border: 1px solid rgba(186, 236, 250, 0.18) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
+    rgba(8, 24, 38, 0.38) !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .main-content h1,
+.command-feature-stage .workflow-list-panel h2,
+.command-feature-stage .workflow-list-panel strong,
+.command-feature-stage .workflow-attention-board strong,
+.command-feature-stage .attention-board-title span {
+  color: #f3fbff !important;
+}
+
+.command-feature-stage :is(
+  h1, h2, h3, h4, h5, h6,
+  .card-title, .page-title, .header-title, .section-title,
+  .project-state strong, .agent-rail-heading h2, .state-panel h2
+) {
+  color: #f3fbff !important;
+}
+
+.command-feature-stage :is(
+  label, .el-form-item__label, .card-title, .page-meta, .downloads-copy,
+  .ps-pipette-copy strong, .agent-page, .test-case-page, .protocol-monitor-page,
+  .pip-settings-page, .analysis-view, .diagnostic-analysis-view,
+  .product-management-view, .robot-logs-view, .tf-page
+) {
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .agent-page {
+  --agent-ink: #e8f6fc;
+  --agent-muted: #8fb6c7;
+  --agent-line: rgba(186, 236, 250, 0.18);
+  --agent-green: #5ad0f0;
+  color: #d7eef8 !important;
+  background: transparent !important;
+}
+
+.command-feature-stage .pip-settings-page {
+  --ps-text: #e8f6fc;
+  --ps-muted: #8fb6c7;
+  --ps-line: rgba(186, 236, 250, 0.18);
+  --ps-surface: rgba(8, 24, 38, 0.45);
+  --ps-soft: rgba(255, 255, 255, 0.04);
+  color: #d7eef8 !important;
+  background: transparent !important;
+}
+
+.command-feature-stage .protocol-monitor-page {
+  --monitor-text: #e8f6fc;
+  --monitor-muted: #8fb6c7;
+  background: transparent !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage :is(
+  .project-state,
+  .page-head,
+  .no-room-pane,
+  .device-pane,
+  .analysis-mode-bar,
+  .local-upload-panel,
+  .summary-table-section,
+  .table-section,
+  .chart-panel,
+  .diagnostic-header,
+  .product-toolbar,
+  .product-footer,
+  .message-item,
+  .tf-panel,
+  .tf-button:not(.is-primary),
+  .script-type-switch,
+  .script-card,
+  .lifetime-parameters,
+  .pmi-script-picker,
+  .result-block,
+  .loading-shell,
+  .icon-button,
+  .information-state,
+  .secondary-action,
+  .test-versions-tabs,
+  .test-versions-summary > div,
+  .ps-search,
+  .ps-pipette-item,
+  .ps-channel-badge,
+  .ps-source-summary,
+  .agent-icon-button,
+  .agent-attach-button,
+  .flow-node,
+  .empty-editor
+) {
+  border-color: rgba(186, 236, 250, 0.18) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
+    rgba(8, 24, 38, 0.38) !important;
+  color: #d7eef8 !important;
+  box-shadow: none !important;
+}
+
+.command-feature-stage .test-versions-tab.is-active,
+.command-feature-stage .ps-pipette-item.is-active,
+.command-feature-stage .script-type-switch button.active,
+.command-feature-stage .message-item:hover {
+  background:
+    linear-gradient(180deg, rgba(120, 220, 255, 0.24), rgba(255, 255, 255, 0.08)),
+    rgba(16, 58, 82, 0.46) !important;
+  color: #e7f7ff !important;
+}
+
+.command-feature-stage .test-status {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .test-status.status-running,
+.command-feature-stage .test-status.status-finished {
+  background: rgba(57, 168, 135, 0.18) !important;
+  color: #8ef0c8 !important;
+}
+
+.command-feature-stage .title-icon,
+.command-feature-stage .agent-title-icon,
+.command-feature-stage .agent-avatar,
+.command-feature-stage .ps-source-icon {
+  background: rgba(90, 208, 240, 0.14) !important;
+  color: #9fe7ff !important;
+  border-color: rgba(186, 236, 250, 0.22) !important;
+}
+
+.command-feature-stage .loading-line {
+  background: rgba(186, 236, 250, 0.16) !important;
+}
+
+.command-feature-stage .command-editor textarea,
+.command-feature-stage .lifetime-parameters {
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage :is(
+  strong,
+  .metric-value,
+  .ps-hero-copy h1,
+  .ps-json-key,
+  .ps-document-toggle,
+  .ps-toolbar-actions button,
+  .overview-heading h2,
+  .gripper-workspace > h2
+) {
+  color: #e8f6fc !important;
+}
+
+.command-feature-stage :is(
+  .defect-stat-card,
+  .defect-query-card,
+  .defect-input-wrap,
+  .defect-reset-button,
+  .defect-search-badge,
+  .tf-chip,
+  .tf-model-filter,
+  .gripper-tabs,
+  .pmi-tabs,
+  .metric-card,
+  .sheet-panel,
+  .source-panel,
+  .source-card,
+  .device-group,
+  .upload-summary,
+  .history-panel,
+  .direct-life-panel,
+  .next-run,
+  .upload-effect,
+  .device-symbol,
+  .file-count,
+  .cache-state,
+  .device-filters button,
+  .panel,
+  .source-config,
+  .folder-panel,
+  .bulk-panel,
+  .ps-toolbar,
+  .ps-document,
+  .ps-json-branch,
+  .ps-json-branch-heading,
+  .ps-toolbar-actions button,
+  .ps-revision-options button,
+  .ps-hero-badges span,
+  .ps-page-state button,
+  .agent-send-button
+) {
+  border-color: rgba(186, 236, 250, 0.18) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
+    rgba(8, 24, 38, 0.38) !important;
+  color: #d7eef8 !important;
+  box-shadow: none !important;
+}
+
+.command-feature-stage .gripper-tabs a.active,
+.command-feature-stage .pmi-tabs a.active,
+.command-feature-stage .device-filters button.active,
+.command-feature-stage .ps-revision-options button.is-active {
+  background:
+    linear-gradient(180deg, rgba(120, 220, 255, 0.24), rgba(255, 255, 255, 0.08)),
+    rgba(16, 58, 82, 0.46) !important;
+  color: #e7f7ff !important;
+}
+
+.command-feature-stage .pip-settings-page :is(h1, h2, h3, strong, b, span, button, small, p) {
+  color: inherit;
+}
+
+.command-feature-stage .pip-settings-page {
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .el-tag.el-tag--info.el-tag--light {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #d7eef8 !important;
+  border-color: rgba(186, 236, 250, 0.18) !important;
+}
+
+.command-feature-stage .upload-icon {
+  background: rgba(90, 208, 240, 0.14) !important;
+  color: #9fe7ff !important;
+}
+
+.command-feature-stage :is(
+  .ps-json-leaf,
+  .ps-json-branch-body,
+  .ps-document-content,
+  .ps-document-actions button,
+  .ps-document-actions a,
+  .ps-matrix-wrap,
+  .ps-section-icon,
+  .ps-item-count,
+  .ps-sidebar-heading b,
+  .chart-card,
+  .device-chart-card,
+  .table-card,
+  .metrics article,
+  .badge,
+  .status,
+  .ring-center,
+  .scope,
+  .stacked-bar,
+  .defect-state,
+  .defect-maintenance,
+  .records-table,
+  .records-table-header,
+  .record-row,
+  .project-state > button
+) {
+  border-color: rgba(186, 236, 250, 0.18) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
+    rgba(8, 24, 38, 0.38) !important;
+  color: #d7eef8 !important;
+  box-shadow: none !important;
+}
+
+.command-feature-stage :is(
+  .ps-json-value,
+  .ps-string,
+  .ps-number,
+  .ps-boolean,
+  .ps-matrix-table,
+  .ps-source-path,
+  .record-row,
+  .records-table-header
+) {
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .ps-primitive-list > span,
+.command-feature-stage .ps-number,
+.command-feature-stage .ps-boolean {
+  background: rgba(90, 208, 240, 0.12) !important;
+}
+
+.command-feature-stage .information-page {
+  background: transparent !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .fleet-charts article,
+.command-feature-stage th,
+.command-feature-stage tr.selected,
+.command-feature-stage .panel-footnote,
+.command-feature-stage .button,
+.command-feature-stage .defect-quick-searches button,
+.command-feature-stage .matrix th,
+.command-feature-stage .fleet-table th,
+.command-feature-stage .fleet-table td {
+  border-color: rgba(186, 236, 250, 0.16) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
+    rgba(8, 24, 38, 0.42) !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .fleet-table tbody tr:hover,
+.command-feature-stage tr.selected {
+  background: rgba(90, 208, 240, 0.1) !important;
+}
+
+.command-feature-stage .fleet-charts h3,
+.command-feature-stage .chart-card h3,
+.command-feature-stage .ring-center strong {
+  color: #f3fbff !important;
+}
+
+.command-feature-stage .status.running,
+.command-feature-stage .status.completed,
+.command-feature-stage .status.pass,
+.command-feature-stage .status.failed,
+.command-feature-stage .status.fail {
+  background: rgba(90, 208, 240, 0.12) !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .device-avatar,
+.command-feature-stage .pmi-automation,
+.command-feature-stage .operations {
+  border-color: rgba(186, 236, 250, 0.18) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
+    rgba(8, 24, 38, 0.38) !important;
+  color: #d7eef8 !important;
+}
+
+.command-feature-stage .ps-definition-section.is-open,
+.command-feature-stage .ps-definition-section.is-teal,
+.command-feature-stage .ps-definition-section.is-blue,
+.command-feature-stage .ps-definition-section.is-violet,
+.command-feature-stage .ps-definition-section.is-amber {
+  --section-soft: rgba(90, 208, 240, 0.1);
+  background: rgba(8, 24, 38, 0.28) !important;
+}
+
+.command-feature-stage .ps-definition-section.is-open {
+  background: rgba(10, 28, 42, 0.46) !important;
+}

@@ -566,6 +566,9 @@
                         {{ appLogsDownloading ? t('devices.workbench.logs.appLogsDownloading') : t('devices.workbench.logs.appLogsSuccess') }}
                       </span>
                       <strong>{{ appLogsDownloadProgress }}%</strong>
+                      <div class="stripe-progress" role="progressbar" :aria-valuenow="appLogsDownloadProgress" aria-valuemin="0" aria-valuemax="100">
+                        <span :style="{ width: `${Math.max(0, Math.min(100, appLogsDownloadProgress || 0))}%` }"></span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -621,6 +624,9 @@
                   </el-tag>
                 </div>
                 <div class="log-progress-percent">{{ singleActiveLogTask.progress }}%</div>
+                <div class="stripe-progress" role="progressbar" :aria-valuenow="singleActiveLogTask.progress" aria-valuemin="0" aria-valuemax="100">
+                  <span :style="{ width: `${Math.max(0, Math.min(100, singleActiveLogTask.progress || 0))}%` }"></span>
+                </div>
                 <div class="log-task-stats">
                   <span>{{ t('devices.workbench.logs.success', { count: singleActiveLogTask.successful_devices }) }}</span>
                   <span>{{ t('devices.workbench.logs.warning', { count: singleActiveLogTask.warning_devices || 0 }) }}</span>
@@ -643,6 +649,9 @@
                       </el-tag>
                     </div>
                     <div class="log-progress-percent">{{ device.progress }}%</div>
+                    <div class="stripe-progress" role="progressbar" :aria-valuenow="device.progress" aria-valuemin="0" aria-valuemax="100">
+                      <span :style="{ width: `${Math.max(0, Math.min(100, device.progress || 0))}%` }"></span>
+                    </div>
                     <div
                       class="log-device-step"
                       :class="{
@@ -1052,6 +1061,9 @@
                           </el-tag>
                         </div>
                         <div class="log-progress-percent">{{ activeLogTask.progress }}%</div>
+                        <div class="stripe-progress" role="progressbar" :aria-valuenow="activeLogTask.progress" aria-valuemin="0" aria-valuemax="100">
+                          <span :style="{ width: `${Math.max(0, Math.min(100, activeLogTask.progress || 0))}%` }"></span>
+                        </div>
                         <div class="log-task-stats">
                           <span>{{ t('devices.workbench.logs.success', { count: activeLogTask.successful_devices }) }}</span>
                           <span>{{ t('devices.workbench.logs.warning', { count: activeLogTask.warning_devices || 0 }) }}</span>
@@ -1075,6 +1087,9 @@
                               </el-tag>
                             </div>
                             <div class="log-progress-percent">{{ device.progress }}%</div>
+                            <div class="stripe-progress" role="progressbar" :aria-valuenow="device.progress" aria-valuemin="0" aria-valuemax="100">
+                              <span :style="{ width: `${Math.max(0, Math.min(100, device.progress || 0))}%` }"></span>
+                            </div>
                             <div
                               class="log-device-step"
                               :class="{
@@ -4080,13 +4095,18 @@ onMounted(async () => {
 
 .app-log-download-status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
   max-width: 360px;
   color: var(--console-muted);
   font-size: 12px;
-  white-space: nowrap;
+}
+
+.app-log-download-status .stripe-progress {
+  flex: 1 0 100%;
+  margin-top: 0;
 }
 
 .app-log-download-status strong,
