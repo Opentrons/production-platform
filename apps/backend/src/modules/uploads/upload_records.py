@@ -1395,6 +1395,23 @@ def get_upload_records(
         }
 
 
+def list_upload_records(
+    *,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> list[dict[str, Any]]:
+    expire_stale_upload_records()
+    collection = get_upload_record_collection()
+    if setting.use_sqlite_persistence():
+        return [
+            doc
+            for doc in collection.find({})
+            if _sqlite_record_matches(doc, start_date=start_date, end_date=end_date)
+        ]
+    query = build_upload_record_query(start_date=start_date, end_date=end_date)
+    return list(collection.find(query))
+
+
 def get_upload_record_stats(
     record_id: str | None = None,
     status: str | None = None,

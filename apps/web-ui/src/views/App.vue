@@ -1,19 +1,32 @@
 <template>
   <el-config-provider :locale="elementLocale">
-    <router-view v-if="$route.meta.standalone" :key="String($route.name) + String($route.query.test_type || '')" />
-    <MainLayout v-else />
+    <router-view
+      v-if="isBareRoute"
+      :key="String($route.name) + String($route.query.test_type || '')"
+    />
+    <CommandShell v-else>
+      <router-view
+        v-if="$route.meta.standalone"
+        :key="String($route.name) + String($route.query.test_type || '')"
+      />
+      <MainLayout v-else embedded />
+    </CommandShell>
   </el-config-provider>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import en from 'element-plus/es/locale/lang/en'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { useAppLocale } from '@/i18n'
+import CommandShell from './layouts/CommandShell.vue'
 import MainLayout from './layouts/MainLayout.vue'
 
+const route = useRoute()
 const { locale } = useAppLocale()
 const elementLocale = computed(() => locale.value === 'zh-CN' ? zhCn : en)
+const isBareRoute = computed(() => Boolean(route.meta.public) || route.path === '/')
 </script>
 
 <style>

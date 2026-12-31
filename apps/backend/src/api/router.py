@@ -13,6 +13,7 @@ from api.routers import (
     aging_overview,
     aging_workspace,
     ot3_pmi,
+    dashboard,
     data,
     defect_search,
     file_transfer,
@@ -59,6 +60,7 @@ protected_router.include_router(test_management.router)
 protected_router.include_router(parallelism.router)
 protected_router.include_router(test_versions.router)
 protected_router.include_router(system.router)
+protected_router.include_router(dashboard.router)
 protected_router.include_router(data.router)
 protected_router.include_router(defect_search.router)
 protected_router.include_router(test_failures_router)

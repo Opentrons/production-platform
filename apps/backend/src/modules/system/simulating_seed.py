@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+from pymongo.errors import DuplicateKeyError
+
 import core.config as setting
 from core.logging import get_logger
 from core.sqlite_store import get_platform_store
@@ -9,7 +11,7 @@ from modules.robots import robots as robot_service
 
 logger = get_logger(__name__)
 
-SEED_MARKER = "simulating_seed_v1"
+SEED_MARKER = "simulating_seed_v2"
 
 
 def _utc_now() -> datetime:
@@ -140,6 +142,49 @@ def build_fake_upload_records() -> list[dict]:
                 "seed": SEED_MARKER,
             }
         )
+
+    history_products = [
+        ("Flex", "leveling"),
+        ("P1000M", "gravimetric"),
+        ("P50M", "assembly_qc"),
+        ("P20", "diagnostic"),
+    ]
+    for day_offset in range(30):
+        started_day = now - timedelta(days=day_offset, hours=3)
+        for product_index, (model, test_type) in enumerate(history_products):
+            count = 1 + ((day_offset + product_index * 2) % 4)
+            if day_offset % 7 == product_index:
+                count += 2
+            for item_index in range(count):
+                started = started_day - timedelta(minutes=18 * item_index + product_index * 7)
+                status = "failed" if (day_offset + product_index + item_index) % 9 == 0 else "success"
+                serial = f"SIM{model}{day_offset:02d}{item_index:02d}"
+                records.append(
+                    {
+                        "_id": f"sim-upload-hist-{day_offset:02d}-{product_index}-{item_index}",
+                        "status": status,
+                        "new": False,
+                        "created_at": _iso(started),
+                        "request_started_at": _iso(started),
+                        "finished_at": _iso(started + timedelta(minutes=9)),
+                        "file_desc": {
+                            "model": model,
+                            "sn": serial,
+                            "test_type": test_type,
+                        },
+                        "csv_file": {"name": f"{serial}-{test_type}.csv"},
+                        "result": {
+                            "model": model,
+                            "sn": serial,
+                            "test_type": test_type,
+                        },
+                        "upload_success": status == "success",
+                        "database_success": True,
+                        "progress_message": "上传完成" if status == "success" else "上传失败: simulating fixture",
+                        "error": None if status == "success" else "simulating fixture failure",
+                        "seed": SEED_MARKER,
+                    }
+                )
     return records
 
 
@@ -196,10 +241,13 @@ def seed_robot_scan_cache(port: int = setting.ROBOT_HEALTH_PORT) -> None:
 
 def seed_upload_records() -> None:
     collection = get_platform_store()[setting.DATA_UPLOAD_RECORD_COLLECTION]
-    if not _collection_empty(setting.DATA_UPLOAD_RECORD_COLLECTION):
-        return
     for record in build_fake_upload_records():
-        collection.insert_one(record)
+        if collection.find_one({"_id": record["_id"]}) is not None:
+            continue
+        try:
+            collection.insert_one(record)
+        except DuplicateKeyError:
+            continue
 
 
 def seed_messages() -> None:
